@@ -61,7 +61,9 @@ python -m dart_scorer.replay session.mp4 --expect expected.txt --calibration cal
 ```
 Prints a per-dart table (`ok / WRONG / MISS / EXTRA`) and the accuracy; exit code 1 below `--min-accuracy`
 (default 1.0). The calibration must have been made at the clip's resolution. Detector flags are the same as the live app,
-so you can sweep settings against the same clip.
+so you can sweep settings against the same clip. Add `--proof-sheet proof.png` to also write a visual
+proof sheet of the same run — the frame at each detection, labelled with its score, with calibration
+rings and tip markers. Without `--expect` the sheet is labelled detected-only/unverified.
 
 ## Two cameras (v2.3)
 A second camera removes the depth ambiguity of a single view: each camera's dart axis is mapped onto the

@@ -3,7 +3,11 @@ compare against the scores you actually threw.
 
     python -m dart_scorer.replay clip.mp4 --expect expected.txt \\
         [--calibration calibration.json] [--baseline-frame 5] [--min-accuracy 0.9] \\
-        [--diff-threshold 25 --settle-frames 20 ...]
+        [--proof-sheet proof.png] [--diff-threshold 25 --settle-frames 20 ...]
+
+``--proof-sheet PATH`` also writes a visual proof sheet (PNG) of the same run:
+the frame captured at each detection, labelled with its score. Without
+``--expect`` the sheet is labelled detected-only/unverified.
 
 ``expected.txt``: scores in throw order, whitespace or comma separated, ``#``
 comments allowed (``T20 D16 S5 50 25 0``). Compare by parsed score, so ``5`` == ``S5``.
@@ -15,8 +19,9 @@ from __future__ import annotations
 
 import argparse
 import sys
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from itertools import zip_longest
+from pathlib import Path
 from typing import Iterable, Optional, Sequence
 
 import numpy as np
@@ -25,6 +30,7 @@ from .calibration import Calibrator
 from .config import DetectorConfig, parse_bool
 from .detector import DartDetector
 from .fusion import DetectionPairer, fuse
+from .proof_sheet import write_proof_sheet
 from .scorer import Score, parse_score, score_point
 from .sources import VideoFile
 
@@ -36,6 +42,10 @@ class Row:
     got: Optional[Score]
     frame: Optional[int]
     flat: Optional[tuple[float, float]]
+    # Only populated when replay runs with capture_frames=True (proof sheets):
+    # the estimated tip in camera pixels and the frame at detection.
+    tip: Optional[tuple[float, float]] = field(default=None, repr=False, compare=False)
+    image: Optional[np.ndarray] = field(default=None, repr=False, compare=False)
 
     @property
     def ok(self) -> bool:
@@ -50,6 +60,10 @@ class Row:
 class ReplayResult:
     rows: list[Row]
     frames: int
+    # Baseline frame, only when capture_frames=True; lets a proof sheet show
+    # the board even when nothing was detected.
+    sample_image: Optional[np.ndarray] = field(default=None, repr=False, compare=False)
+    sample_frame: Optional[int] = None
 
     @property
     def accuracy(self) -> float:
@@ -75,30 +89,56 @@ def replay(
     cfg: DetectorConfig,
     expected: Sequence[Score] = (),
     baseline_frame: int = 5,
+    capture_frames: bool = False,
 ) -> ReplayResult:
-    """Run frames through the pipeline. Detections are matched to ``expected`` by order."""
+    """Run frames through the pipeline. Detections are matched to ``expected`` by order.
+
+    With ``capture_frames`` each detection row also carries the frame and tip
+    at detection (for proof sheets); scoring is unchanged either way.
+    """
     if baseline_frame < 1:
         raise ValueError(f"--baseline-frame must be >= 1 (got {baseline_frame})")
     det = DartDetector(cfg, darts_per_turn=3)
-    got: list[tuple[Score, int, tuple[float, float]]] = []
+    got: list[tuple] = []
+    sample = None
     n = 0
     for n, frame in enumerate(frames, start=1):
         if n == baseline_frame:
             det.capture_baseline(frame)
+            if capture_frames:
+                sample = frame.copy()
             continue
         d = det.update(frame)
         det.after_scored()
         if d is not None:
             flat = cal.to_board(d.tip)
-            got.append((score_point(*flat), n, flat))
+            got.append(
+                (
+                    score_point(*flat),
+                    n,
+                    flat,
+                    d.tip if capture_frames else None,
+                    frame.copy() if capture_frames else None,
+                )
+            )
     if n < baseline_frame:
         raise ValueError(
             f"--baseline-frame {baseline_frame} is past the end of the clip ({n} frames)"
         )
     rows = []
     for i, (e, g) in enumerate(zip_longest(expected, got), start=1):
-        rows.append(Row(i, e, g[0] if g else None, g[1] if g else None, g[2] if g else None))
-    return ReplayResult(rows, n)
+        rows.append(
+            Row(
+                i,
+                e,
+                g[0] if g else None,
+                g[1] if g else None,
+                g[2] if g else None,
+                g[3] if g else None,
+                g[4] if g else None,
+            )
+        )
+    return ReplayResult(rows, n, sample, baseline_frame if sample is not None else None)
 
 
 def replay_dual(
@@ -112,25 +152,41 @@ def replay_dual(
     window: int = 45,
     min_angle: float = 20.0,
     cfg2: Optional[DetectorConfig] = None,
+    capture_frames: bool = False,
 ) -> ReplayResult:
-    """Two-camera replay: both clips are stepped in lock-step and detections fused."""
+    """Two-camera replay: both clips are stepped in lock-step and detections fused.
+
+    With ``capture_frames`` each row carries camera 1's frame at detection and
+    the fused tip reprojected into camera 1 pixels (for proof sheets).
+    """
     if baseline_frame < 1:
         raise ValueError(f"--baseline-frame must be >= 1 (got {baseline_frame})")
     d1, d2 = DartDetector(cfg, darts_per_turn=3), DartDetector(cfg2 or cfg, darts_per_turn=3)
     pairer = DetectionPairer(window)
-    got: list[tuple[Score, int, tuple[float, float]]] = []
+    got: list[tuple] = []
+    sample = None
+    current: list = [None]  # camera 1 frame being processed, for capture
     n = 0
 
     def emit(pairs):
         for a, b in pairs:
             tip = fuse(a, cal1, b, cal2, min_angle)
             if tip is not None:
-                got.append((score_point(*tip.flat), n, tip.flat))
+                cam_tip = None
+                image = None
+                if capture_frames and current[0] is not None:
+                    pt = cal1.to_camera(np.array([tip.flat], np.float64))[0]
+                    cam_tip = (float(pt[0]), float(pt[1]))
+                    image = current[0].copy()
+                got.append((score_point(*tip.flat), n, tip.flat, cam_tip, image))
 
     for n, (f1, f2) in enumerate(zip(frames1, frames2), start=1):
+        current[0] = f1
         if n == baseline_frame:
             d1.capture_baseline(f1)
             d2.capture_baseline(f2)
+            if capture_frames:
+                sample = f1.copy()
             continue
         ready = []
         for cam, det, frame in ((1, d1, f1), (2, d2, f2)):
@@ -148,8 +204,18 @@ def replay_dual(
         emit([(det, None) if cam == 1 else (None, det)])
     rows = []
     for i, (e, g) in enumerate(zip_longest(expected, got), start=1):
-        rows.append(Row(i, e, g[0] if g else None, g[1] if g else None, g[2] if g else None))
-    return ReplayResult(rows, n)
+        rows.append(
+            Row(
+                i,
+                e,
+                g[0] if g else None,
+                g[1] if g else None,
+                g[2] if g else None,
+                g[3] if g else None,
+                g[4] if g else None,
+            )
+        )
+    return ReplayResult(rows, n, sample, baseline_frame if sample is not None else None)
 
 
 def format_table(res: ReplayResult) -> str:
@@ -186,6 +252,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--fuse-window", type=int, default=45)
     ap.add_argument("--min-cross-angle", type=float, default=20.0)
     ap.add_argument("--baseline-frame", type=int, default=5)
+    ap.add_argument(
+        "--proof-sheet",
+        metavar="PATH",
+        help="also write a visual proof sheet PNG of this run to PATH "
+        "(frame at each detection, labelled with its score)",
+    )
     ap.add_argument(
         "--min-accuracy",
         type=float,
@@ -252,10 +324,18 @@ def main(argv: list[str] | None = None) -> int:
                 a.fuse_window,
                 a.min_cross_angle,
                 dataclasses.replace(cfg, camera_side=a.camera_side2),
+                capture_frames=bool(a.proof_sheet),
             )
             vf2.release()
         else:
-            res = replay(_video_frames(vf), cal, cfg, expected, a.baseline_frame)
+            res = replay(
+                _video_frames(vf),
+                cal,
+                cfg,
+                expected,
+                a.baseline_frame,
+                capture_frames=bool(a.proof_sheet),
+            )
     except ValueError as e:
         print(str(e), file=sys.stderr)
         vf.release()
@@ -264,6 +344,25 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     vf.release()
     print(format_table(res))
+    if a.proof_sheet:
+        notes = [
+            f"calibration file {Path(a.calibration).name}"
+            + (f" + {Path(a.calibration2).name} (two-camera fusion)" if a.video2 else "")
+            + f", video {vf.size[0]}x{vf.size[1]}"
+            + f", camera_side={cfg.camera_side}, tip_method={cfg.tip_method}"
+        ]
+        try:
+            out = write_proof_sheet(
+                res,
+                a.proof_sheet,
+                title=f"{Path(a.video).name} - proof sheet",
+                calibrator=cal,
+                notes=notes,
+            )
+        except OSError as e:
+            print(str(e), file=sys.stderr)
+            return 2
+        print(f"proof sheet: {out}")
     if not a.expect:
         return 0
     return (
