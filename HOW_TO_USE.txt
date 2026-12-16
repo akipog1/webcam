@@ -1,10 +1,13 @@
-Put these 3 files + this note in the webcam_dart_scorer folder (next to README.md), then:
+These files are the bundled test clip in the repo's dart_test_clip folder
+(test_clip.mp4, expected.txt, calibration.json). Run the commands below
+from the repository root (the folder containing README.md), adjusting the
+paths if you copied the clip elsewhere:
 
 1) Headless accuracy check (expects 6/6):
-   python -m dart_scorer.replay test_clip.mp4 --expect expected.txt --calibration calibration.json
+   python -m dart_scorer.replay dart_test_clip/test_clip.mp4 --expect dart_test_clip/expected.txt --calibration dart_test_clip/calibration.json
 
 2) Diagnostics dashboard video + CSV:
-   python -m dart_scorer.diagnostics test_clip.mp4 --calibration calibration.json --baseline-frame 5
+   python -m dart_scorer.diagnostics dart_test_clip/test_clip.mp4 --calibration dart_test_clip/calibration.json --baseline-frame 5
 
-3) Full UI replay (calibration.json is reused as-is):
-   python -m dart_scorer --video test_clip.mp4 --calibration-file calibration.json
+3) Full UI replay (the bundled calibration is reused as-is):
+   python -m dart_scorer --video dart_test_clip/test_clip.mp4 --calibration-file dart_test_clip/calibration.json

@@ -109,10 +109,32 @@ class DartDetector:
         self.darts_this_turn = max(0, self.darts_this_turn - 1)
         self._settle_count = 0
         self._last_mask = None
+        self.last_detection = None
         self.rearmed_after_removal = False
         if self.state != State.WAIT_BASELINE:
             self.reference = self.preprocess(frame)
             self.state = State.WAIT_THROW
+
+    def register_manual_dart(self, frame: np.ndarray) -> None:
+        """Count a typed-in dart so detector and game stay in step.
+
+        The reference is re-based on the current frame (which contains the
+        dart) so it is not detected again as a new throw, and a third manual
+        dart moves the detector to WAIT_REMOVAL like a detected one. The
+        turn-start baseline is kept for removal detection.
+        """
+        self.darts_this_turn += 1
+        self._settle_count = 0
+        self._last_mask = None
+        self.last_detection = None
+        self.rearmed_after_removal = False
+        if self.state != State.WAIT_BASELINE:
+            self.reference = self.preprocess(frame)
+            self.state = (
+                State.WAIT_REMOVAL
+                if self.darts_this_turn >= self.darts_per_turn
+                else State.WAIT_THROW
+            )
 
     # ---------- main ----------
     def update(self, frame: np.ndarray) -> Optional[Detection]:

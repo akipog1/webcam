@@ -22,7 +22,10 @@ from .scorer import Score, parse_score, score_point
 
 log = logging.getLogger("dart_scorer")
 
-EDIT_CHARS = "0123456789TDSB"
+EDIT_CHARS = "0123456789TDSBM"  # M = miss, as parse_score accepts
+# Backspace as reported by cv2.waitKey & 0xFF: 8 on Windows, 127 (DEL)
+# on Linux/macOS terminals and many OpenCV builds.
+BACKSPACE_KEYS = (8, 127)
 
 
 class Action(Enum):
@@ -31,9 +34,42 @@ class Action(Enum):
     RECALIBRATE = "recalibrate"
 
 
+def effective_throws(rows: list[dict]) -> list[dict]:
+    """Replay throw-log rows into the throws that actually count.
+
+    The CSV is append-only, so corrections are new rows rather than edits:
+    a ``*_override`` row supersedes that player's previous effective row,
+    and an ``undo`` row voids it. Every other row is a new throw. Summing
+    the points of the effective rows therefore matches the final game
+    score, which is the single source of truth the log mirrors.
+    """
+    effective: list[dict] = []
+    for row in rows:
+        source = row.get("source", "")
+        if source == "undo" or source.endswith("_override"):
+            for i in range(len(effective) - 1, -1, -1):
+                if effective[i].get("player") == row.get("player"):
+                    if source == "undo":
+                        del effective[i]
+                    else:
+                        effective[i] = row
+                    break
+            else:
+                if source != "undo":
+                    effective.append(row)
+        else:
+            effective.append(row)
+    return effective
+
+
 class ThrowLogger:
-    """Append each throw to CSV. A row with source ``undo`` voids the previous
-    row for that player (it repeats the undone dart)."""
+    """Append each throw to CSV.
+
+    Corrections never rewrite history: an override appends a
+    ``*_override`` row superseding the player's previous throw, and undo
+    appends an ``undo`` row voiding it. Use :func:`effective_throws` to
+    replay the log into the throws that count.
+    """
 
     FIELDS = [
         "timestamp",
@@ -153,6 +189,9 @@ class Controller:
         s = score_point(x, y)
         self.game.override_last(s)
         self.marks[-1:] = [((x, y), s)]
+        self.det.last_detection = None
+        if self.det2 is not None:
+            self.det2.last_detection = None
         self.logger.log(self.game.player.name, None, (x, y), s, "click_override")
         self.message = f"Corrected to {s.label}"
 
@@ -173,8 +212,10 @@ class Controller:
     # ---------- keys ----------
     def handle_key(self, k: int, frame: np.ndarray, frame2: Optional[np.ndarray] = None) -> Action:
         if self.edit_buffer is not None:
-            self._edit_key(k)
+            self._edit_key(k, frame, frame2)
             return Action.CONTINUE
+        if 65 <= k <= 90:  # command keys are case-insensitive (Caps Lock / Shift)
+            k += 32
         if k == ord("q"):
             return Action.QUIT
         if k == ord("b"):
@@ -203,28 +244,43 @@ class Controller:
             self.det2.state = State.WAIT_BASELINE
         self.message = "Recalibrated - press 'b'"
 
-    def _edit_key(self, k: int) -> None:
+    def _edit_key(
+        self, k: int, frame: Optional[np.ndarray] = None, frame2: Optional[np.ndarray] = None
+    ) -> None:
         if k in (13, 10):
             try:
                 s = parse_score(self.edit_buffer)
             except ValueError:
-                self.message = "Invalid entry"
+                # Keep the buffer so a typo can be corrected with backspace
+                # instead of retyping the whole entry; Esc still cancels.
+                self.message = "Invalid entry - correct it or Esc to cancel"
+                return
             else:
                 if self.game.turn_darts:
                     self.game.override_last(s)
                     self.marks[-1:] = [(self.marks[-1][0] if self.marks else None, s)]
+                    self.det.last_detection = None
+                    if self.det2 is not None:
+                        self.det2.last_detection = None
                     ok = True
                 else:
                     ok = self._accept(s)
                     if ok:
                         self.marks.append((None, s))
+                        # Count the typed dart in the detector too, so its
+                        # turn count/state cannot drift from the game and
+                        # the physical dart is not detected again.
+                        if frame is not None:
+                            self.det.register_manual_dart(frame)
+                        if self.det2 is not None and frame2 is not None:
+                            self.det2.register_manual_dart(frame2)
                 if ok:
                     self.logger.log(self.game.player.name, None, None, s, "key_override")
                     self.message = f"Set to {s.label}"
             self.edit_buffer = None
         elif k == 27:
             self.edit_buffer = None
-        elif k == 8:
+        elif k in BACKSPACE_KEYS:
             self.edit_buffer = self.edit_buffer[:-1]
         elif 0 <= k < 128 and chr(k).upper() in EDIT_CHARS:
             self.edit_buffer += chr(k).upper()

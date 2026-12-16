@@ -284,7 +284,7 @@ def run_diagnostics(
             csvw.writerow(row)
             if show:
                 cv2.imshow("Dart Scorer Diagnostics", dashboard)
-                if cv2.waitKey(1) & 0xFF == ord("q"):
+                if cv2.waitKey(1) & 0xFF in (ord("q"), ord("Q")):
                     break
     vf.release()
     writer.release()

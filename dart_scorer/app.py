@@ -30,9 +30,10 @@ BOARD_VIEW_PX = 600
 class App:
     """Ties source, calibration, detector, game and HUD together.
 
-    Keys: b=baseline  n=next turn  u=undo  c=recalibrate  e=type override
-    (0-9/t/d/s/b + Enter); q=quit. Click in the Board window to re-score the
-    last dart at that position.
+    Keys (case-insensitive): b=baseline  n=next turn  u=undo  c=recalibrate
+    e=type override (0-9/t/d/s/b/m + Enter); q=quit. If a live camera is
+    lost, r retries it without losing the game. Click in the Board window
+    to re-score the last dart at that position.
     """
 
     def __init__(self, cfg: AppConfig) -> None:
@@ -116,12 +117,71 @@ class App:
             self.recorder2.release()
         cv2.destroyAllWindows()
 
+    def _camera_lost_prompt(self, label: str, size: tuple[int, int], window: str) -> bool:
+        """Show a visible retry prompt after reconnect attempts are exhausted.
+
+        Returns True to retry the camera, False to quit. The game, marks and
+        detector state are left untouched, so play resumes where it stopped.
+        """
+        w, h = max(int(size[0]), 640), max(int(size[1]), 360)
+        img = np.zeros((h, w, 3), np.uint8)
+        g, p = self.game, self.game.player
+        lines = [
+            f"{label} lost",
+            "Check the camera connection, then press R to retry or Q to quit.",
+            f"{p.name}: {p.remaining}   Darts: "
+            f"{' '.join(s.label for s in g.turn_darts) or '-'}   turn {g.turn_total}",
+            "Game state is preserved while you reconnect.",
+        ]
+        for i, line in enumerate(lines):
+            cv2.putText(
+                img, line, (20, 60 + 40 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2
+            )
+        while True:
+            cv2.imshow(window, img)
+            key = cv2.waitKey(50) & 0xFF
+            if key in (ord("r"), ord("R"), 13, 10):
+                return True
+            if key in (ord("q"), ord("Q"), 27):
+                return False
+
+    def _read_frame(self, cam, label: str, window: str):
+        """Read a frame, offering a retry prompt for a lost live camera.
+
+        ``Camera.read()`` already retries reconnecting internally; this is
+        what happens after those attempts are exhausted. Returns None only
+        at end-of-video or when the user chooses to quit at the prompt.
+        """
+        while True:
+            frame = cam.read()
+            if frame is not None:
+                return frame
+            if not cam.is_live:
+                log.info("end of %s", label.lower())
+                return None
+            log.error("%s lost; waiting for retry", label.lower())
+            if not self._camera_lost_prompt(label, cam.size, window):
+                return None
+            log.info("retrying %s", label.lower())
+
+    def _open_with_retry(self, cam, label: str, window: str) -> bool:
+        """True once a live camera is open; False if the user quits the prompt."""
+        while not cam.is_open():
+            if not cam.is_live:
+                return False
+            if not self._camera_lost_prompt(label, cam.size, window):
+                return False
+            cam.open()
+        return True
+
     def run(self) -> None:
-        if not self.cam.is_open():
+        if not self._open_with_retry(self.cam, "Camera", "Dart Scorer"):
             log.error("could not open %s", self.cfg.video or f"camera {self.cfg.camera}")
             self._cleanup()
             return
-        if self.cam2 is not None and not self.cam2.is_open():
+        if self.cam2 is not None and not self._open_with_retry(
+            self.cam2, "Camera 2", "Dart Scorer 2"
+        ):
             log.error("could not open %s", self.cfg.video2 or f"camera {self.cfg.camera2}")
             self._cleanup()
             return
@@ -146,19 +206,17 @@ class App:
         delay = 1 if self.cam.is_live else max(1, int(1000 / self.cam.fps))
         try:
             while True:
-                frame = self.cam.read()
+                frame = self._read_frame(self.cam, "Camera", "Dart Scorer")
                 self._read_time1 = time.perf_counter()
                 if frame is None:
-                    log.error("camera lost" if self.cam.is_live else "end of video")
                     break
                 if self.recorder:
                     self.recorder.write(frame)
                 frame2 = None
                 if self.cam2 is not None:
-                    frame2 = self.cam2.read()
+                    frame2 = self._read_frame(self.cam2, "Camera 2", "Dart Scorer 2")
                     self._read_time2 = time.perf_counter()
                     if frame2 is None:
-                        log.error("camera 2 lost" if self.cam2.is_live else "end of video 2")
                         break
                     if self.recorder2:
                         self.recorder2.write(frame2)
@@ -297,7 +355,9 @@ class App:
         """
         if self.pairer is None or editing:
             return
-        if key in (ord("b"), ord("n")) or (key == ord("u") and had_dart):
+        if key in (ord("b"), ord("B"), ord("n"), ord("N")) or (
+            key in (ord("u"), ord("U")) and had_dart
+        ):
             self.pairer.clear()
 
     # ---------- HUD ----------

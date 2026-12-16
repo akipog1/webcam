@@ -1,4 +1,4 @@
-# Webcam Dart Scorer v2
+# Webcam Dart Scorer v2.4.0
 
 Real-time steel-tip dart scoring with one webcam, OpenCV and numpy.
 
@@ -33,19 +33,26 @@ then press **Enter**. With 5 points RANSAC ignores one bad click. `u` undo, `r` 
 The result is saved to `calibration.json` and reused next time.
 
 ## Controls (main window)
+Keys are case-insensitive. If a camera is lost mid-game, a prompt offers `r` to retry
+it (game state is preserved) or `q` to quit.
+
 | Key | Action |
 |---|---|
 | `b` | capture empty-board baseline |
 | `n` | next turn / player (also resets the baseline) |
 | `u` | undo last dart |
-| `e` | type a score override (`T20`, `D16`, `S5`, `25`, `50`, `0`), Enter to apply, Esc to cancel |
+| `e` | type a score override (`T20`, `D16`, `S5`, `25`, `50`, `0`/`M` for miss), Enter to apply, Esc to cancel |
 | click in "Board" window | re-score last dart at that point |
 | `c` | recalibrate |
 | `q` | quit |
 
 After the 3rd dart the detector waits for the darts to be pulled; once the board looks like the
 turn-start baseline again it resets automatically. Press `n` to advance players.
-Each accepted throw is written to `throws.csv` (timestamp, player, raw px, flat coords, ring, sector, points, label, source). Darts the game refuses (turn already full, after a bust, after a win) are not logged. Undo appends a row with source `undo`, which voids the previous row for that player. Typed `e` scores accept `B` for bull.
+Each accepted throw is written to `throws.csv` (timestamp, player, raw px, flat coords, ring, sector, points, label, source). Darts the game refuses (turn already full, after a bust, after a win) are not logged. Undo appends a row with source `undo`, which voids the previous row for that player; an override
+appends a `key_override`/`click_override` row superseding it. The log is append-only — replaying
+it with those two rules (`dart_scorer.controller.effective_throws`) gives the throws that count,
+matching the final score. Typed `e` scores accept `B` for bull and `M` for miss; a mistyped
+entry stays in the edit box so it can be corrected with backspace instead of retyped.
 
 ## Record and replay
 Record a session's raw frames (the detector's exact input) and tune offline instead of throwing darts all evening:
@@ -65,13 +72,18 @@ so you can sweep settings against the same clip. Add `--proof-sheet proof.png` t
 proof sheet of the same run — the frame at each detection, labelled with its score, with calibration
 rings and tip markers. Without `--expect` the sheet is labelled detected-only/unverified.
 
-## Two cameras (v2.3)
+Detector timing can be measured reproducibly with `python tools/benchmark_detector.py`
+(synthetic 720p frames: identical idle, noisy idle, and changed/dart frames; see `--help`).
+
+## Two cameras (added in v2.3)
 A second camera removes the depth ambiguity of a single view: each camera's dart axis is mapped onto the
 board plane, and the two lines intersect at the true tip.
 ```bash
 python -m dart_scorer --camera 2 --camera2 3 --players Alice Bob --camera-side2 bottom
 ```
-- Each camera is calibrated separately on first start (calibration.json and calibration2.json; `--recalibrate` or key `c` redoes both).
+- Each camera is calibrated separately on first start and saved to `calibration.json` (camera 1)
+  and `calibration2.json` (camera 2; created on that first two-camera start, not shipped with the
+  repo — change the path with `--calibration-file2`). `--recalibrate` or key `c` redoes both.
 - Windows: **Dart Scorer** and **Board** (camera 1), **Dart Scorer 2** (camera 2).
 - **Remove all darts before pressing `b`** (it baselines both cameras); `n` and `u` act on both.
 - Best with the cameras 60-90 degrees apart around the board (e.g. one low in front, one at the side).
@@ -93,7 +105,7 @@ python -m dart_scorer --camera 2 --camera2 3 --players Alice Bob --camera-side2 
   long dart shadows. Fix the camera rigidly – a bumped camera means recalibrating.
 - Lock auto-exposure/white balance in your camera software if you can.
 
-## Original bugs confirmed (approximate line refs into the original `dart_tracker.py`)
+## Original bugs confirmed (approximate line refs into the original `dart_tracker.py`, not in this repo)
 1. L109-133: every frame re-detects and prints the same dart; no state or deduping.
 2. L144-147: baseline captured once; dart 2 and 3 frames also contain earlier darts, so they are re-scored.
 3. L118-119: scores `minEnclosingCircle` centre (the barrel/flight), not the tip.
@@ -130,7 +142,7 @@ python -m dart_scorer --camera 2 --camera2 3 --players Alice Bob --camera-side2 
 - No persistence of game state between runs; no cricket or other game modes.
 
 
-## Live diagnostic dashboard (v2.4)
+## Live diagnostic dashboard (added in v2.4)
 The application now opens a live diagnostics window by default alongside the scorer windows. It shows both camera feeds (when enabled), calibration overlays, detected tip markers, a board-plane position preview, last calculated score and fusion method, per-camera FPS and detector processing time, detector state, tip-shape quality heuristic, camera read skew, and projected-tip separation when both cameras have detections.
 
 Dashboard controls (available when the score-entry override is not active):

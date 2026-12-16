@@ -6,7 +6,7 @@ import pytest
 from dart_scorer import board
 from dart_scorer.calibration import Calibrator
 from dart_scorer.config import DetectorConfig, parse_args, parse_bool
-from dart_scorer.controller import Action, Controller, ThrowLogger
+from dart_scorer.controller import Action, Controller, ThrowLogger, effective_throws
 from dart_scorer.detector import DartDetector, State
 from dart_scorer.game import GameState
 
@@ -142,7 +142,12 @@ def test_typed_score_with_no_dart_adds_one_with_mark(ctl):
 def test_typed_invalid_cancel_backspace(ctl):
     key(ctl, "et")
     ctl.handle_key(13, FRAME)
-    assert ctl.message == "Invalid entry" and ctl.edit_buffer is None and rows(ctl) == []
+    # A typo keeps the buffer so it can be corrected, not retyped from scratch.
+    assert "Invalid entry" in ctl.message and ctl.edit_buffer == "T" and rows(ctl) == []
+    key(ctl, "20")
+    ctl.handle_key(13, FRAME)
+    assert ctl.edit_buffer is None and ctl.game.turn_darts[-1].label == "T20"
+    ctl.undo(FRAME)
     key(ctl, "es5")
     ctl.handle_key(8, FRAME)
     assert ctl.edit_buffer == "S"
@@ -231,3 +236,61 @@ def test_parse_bool_explicit_values():
     assert parse_bool("yes") is True
     with pytest.raises(Exception):
         parse_bool("maybe")
+
+
+def test_uppercase_command_keys_work_like_lowercase(ctl):
+    ctl.score((0, 0), flat(0, 103))
+    assert ctl.handle_key(ord("U"), FRAME) is Action.CONTINUE
+    assert ctl.game.turn_darts == []
+    ctl.handle_key(ord("B"), FRAME)
+    assert ctl.det.state == State.WAIT_THROW
+    ctl.handle_key(ord("N"), FRAME)
+    assert ctl.game.player.name == "B"
+    assert ctl.handle_key(ord("C"), FRAME) is Action.RECALIBRATE
+    ctl.handle_key(ord("E"), FRAME)
+    assert ctl.edit_buffer == ""
+    ctl.handle_key(27, FRAME)
+    assert ctl.handle_key(ord("Q"), FRAME) is Action.QUIT
+
+
+def test_typed_miss_and_del_backspace(ctl):
+    key(ctl, "em")  # M = miss, as parse_score accepts
+    assert ctl.edit_buffer == "M"
+    ctl.handle_key(127, FRAME)  # DEL, the other common backspace code
+    assert ctl.edit_buffer == ""
+    key(ctl, "m")
+    ctl.handle_key(13, FRAME)
+    assert ctl.game.turn_darts[-1].label == "Miss"
+    assert ctl.game.player.remaining == 501
+
+
+def test_manual_dart_counts_in_detector_and_undo_reverses_it(ctl):
+    key(ctl, "eb")
+    ctl.handle_key(13, FRAME)
+    assert ctl.det.darts_this_turn == 1 and ctl.det.state == State.WAIT_THROW
+    ctl.undo(FRAME)
+    assert ctl.det.darts_this_turn == 0 and ctl.marks == []
+
+
+def test_effective_throws_undo_then_rethrow_matches_final_score(ctl):
+    ctl.score((0, 0), flat(0, 103))  # T20
+    ctl.undo(FRAME)
+    ctl.score((0, 0), flat(342, 135))  # S5 re-throw
+    eff = effective_throws(rows(ctl))
+    assert [r["label"] for r in eff] == ["S5"]
+    assert sum(int(r["points"]) for r in eff) == 501 - ctl.game.player.remaining
+
+
+def test_effective_throws_override_then_undo_then_rethrow(ctl):
+    ctl.score((0, 0), flat(0, 103))  # T20 auto
+    key(ctl, "ed16")
+    ctl.handle_key(13, FRAME)  # corrected to D16
+    eff = effective_throws(rows(ctl))
+    assert [r["label"] for r in eff] == ["D16"]
+    assert sum(int(r["points"]) for r in eff) == 501 - ctl.game.player.remaining
+    ctl.undo(FRAME)
+    assert effective_throws(rows(ctl)) == []
+    ctl.score((0, 0), flat(342, 135))  # S5
+    eff = effective_throws(rows(ctl))
+    assert [r["label"] for r in eff] == ["S5"]
+    assert sum(int(r["points"]) for r in eff) == 501 - ctl.game.player.remaining
