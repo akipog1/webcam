@@ -53,6 +53,14 @@ class DartDetector:
         self.state = State.WAIT_BASELINE
         self.reference: Optional[np.ndarray] = None  # float32, last-dart reference
         self.turn_baseline: Optional[np.ndarray] = None  # empty-board reference
+        # Raw frames behind the references above, so a bit-identical incoming
+        # frame can skip preprocessing entirely (paused/static video).
+        self.reference_frame: Optional[np.ndarray] = None
+        self.turn_baseline_frame: Optional[np.ndarray] = None
+        kernel_size = self.cfg.morph_kernel
+        self._morph_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (kernel_size, kernel_size))
+        self._idle_mask: Optional[np.ndarray] = None
+        self._idle_mask_shape: Optional[tuple[int, int]] = None
         self.darts_this_turn = 0
         self._settle_count = 0
         self._last_mask: Optional[np.ndarray] = None
@@ -79,9 +87,14 @@ class DartDetector:
     def diff_mask(self, img: np.ndarray, ref: np.ndarray) -> np.ndarray:
         diff = cv2.absdiff(img, ref).astype(np.uint8)
         _, m = cv2.threshold(diff, self.cfg.diff_threshold, 255, cv2.THRESH_BINARY)
-        k = np.ones((self.cfg.morph_kernel, self.cfg.morph_kernel), np.uint8)
-        m = cv2.morphologyEx(m, cv2.MORPH_OPEN, k)
-        m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, k, iterations=2)
+        if cv2.countNonZero(m) == 0:
+            return m  # morphology of an empty mask is empty
+        # Threshold decisions (idle / hand / removal) always use this cleaned
+        # mask, never the raw pixel count: dense speckle can exceed the
+        # hand-motion area before the opening removes it, and must still
+        # count as idle. (PR #8's early return on raw counts changed that.)
+        m = cv2.morphologyEx(m, cv2.MORPH_OPEN, self._morph_kernel)
+        m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, self._morph_kernel, iterations=2)
         return m
 
     # ---------- control ----------
@@ -89,6 +102,8 @@ class DartDetector:
         img = self.preprocess(frame)
         self.reference = img.copy()
         self.turn_baseline = img.copy()
+        self.reference_frame = frame.copy()
+        self.turn_baseline_frame = frame.copy()
         self.darts_this_turn = 0
         self._settle_count = 0
         self.rearmed_after_removal = False
@@ -113,6 +128,7 @@ class DartDetector:
         self.rearmed_after_removal = False
         if self.state != State.WAIT_BASELINE:
             self.reference = self.preprocess(frame)
+            self.reference_frame = frame.copy()
             self.state = State.WAIT_THROW
 
     def register_manual_dart(self, frame: np.ndarray) -> None:
@@ -130,6 +146,7 @@ class DartDetector:
         self.rearmed_after_removal = False
         if self.state != State.WAIT_BASELINE:
             self.reference = self.preprocess(frame)
+            self.reference_frame = frame.copy()
             self.state = (
                 State.WAIT_REMOVAL
                 if self.darts_this_turn >= self.darts_per_turn
@@ -139,6 +156,32 @@ class DartDetector:
     # ---------- main ----------
     def update(self, frame: np.ndarray) -> Optional[Detection]:
         if self.state == State.WAIT_BASELINE or self.reference is None:
+            return None
+        # Bit-identical to the active reference frame: nothing can have
+        # changed, so skip blur/diff/morphology. In WAIT_REMOVAL that means
+        # the board is back to the turn-start baseline (darts pulled).
+        baseline_frame = (
+            self.turn_baseline_frame if self.state == State.WAIT_REMOVAL else self.reference_frame
+        )
+        if baseline_frame is not None and np.array_equal(frame, baseline_frame):
+            shape = (frame.shape[0], frame.shape[1])
+            if self._idle_mask_shape != shape:
+                self._idle_mask = np.zeros(shape, np.uint8)
+                self._idle_mask_shape = shape
+            self.last_mask = self._idle_mask
+            if self.state == State.WAIT_REMOVAL:
+                self._settle_count += 1
+                if self._settle_count >= self.cfg.settle_frames:
+                    log.info("darts removed; ready for next turn")
+                    self.capture_baseline(frame)
+                    # capture_baseline() clears this; the re-arm itself is
+                    # the signal the controller auto-advances on. The normal
+                    # removal path sets it too -- this path must not differ.
+                    self.rearmed_after_removal = True
+            else:
+                self._settle_count = 0
+                self._last_mask = None
+                self.state = State.WAIT_THROW
             return None
         img = self.preprocess(frame)
 
@@ -190,9 +233,11 @@ class DartDetector:
         if det is None:
             # a stable change that isn't a dart (e.g. lighting); absorb it
             self.reference = img.copy()
+            self.reference_frame = frame.copy()
             self.state = State.WAIT_THROW
             return None
         self.reference = img.copy()  # only the next dart will differ
+        self.reference_frame = frame.copy()
         self.darts_this_turn += 1
         self.last_detection = det
         self.state = (
@@ -209,7 +254,7 @@ class DartDetector:
 
     # ---------- contour analysis ----------
     def _find_dart(self, mask: np.ndarray) -> Optional[Detection]:
-        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         best: Optional[tuple[float, np.ndarray]] = None
         for c in contours:
             area = cv2.contourArea(c)
