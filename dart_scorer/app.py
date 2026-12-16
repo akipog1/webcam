@@ -105,20 +105,35 @@ class App:
         return str(p.with_name(p.stem + "_cam2" + p.suffix))
 
     # ---------- main loop ----------
+    def _cleanup(self) -> None:
+        """Release cameras/recorders and close windows, on every exit path."""
+        self.cam.release()
+        if self.cam2 is not None:
+            self.cam2.release()
+        if self.recorder:
+            self.recorder.release()
+        if self.recorder2:
+            self.recorder2.release()
+        cv2.destroyAllWindows()
+
     def run(self) -> None:
         if not self.cam.is_open():
             log.error("could not open %s", self.cfg.video or f"camera {self.cfg.camera}")
+            self._cleanup()
             return
         if self.cam2 is not None and not self.cam2.is_open():
             log.error("could not open %s", self.cfg.video2 or f"camera {self.cfg.camera2}")
+            self._cleanup()
             return
         if self.cfg.recalibrate or not self.cal.load(self.cam.size):
             if not self._calibrate():
                 log.info("calibration cancelled")
+                self._cleanup()
                 return
         if self.cam2 is not None and (self.cfg.recalibrate or not self.cal2.load(self.cam2.size)):
             if not self._calibrate(second=True):
                 log.info("calibration of camera 2 cancelled")
+                self._cleanup()
                 return
         if self.cfg.record:
             self.recorder = Recorder(self.cfg.record, self.cam.fps, self.cam.size)
@@ -205,14 +220,7 @@ class App:
                             self.pairer.clear()
                 self._after_scored()
         finally:
-            self.cam.release()
-            if self.cam2 is not None:
-                self.cam2.release()
-            if self.recorder:
-                self.recorder.release()
-            if self.recorder2:
-                self.recorder2.release()
-            cv2.destroyAllWindows()
+            self._cleanup()
 
     def _update_dual(self, d1, d2) -> None:
         """Pair detections from the two cameras and score the fused result."""
@@ -322,6 +330,8 @@ class App:
         )
         cv2.imshow("Dart Scorer", disp)
 
+        if self.cal.H is None:
+            return
         warped = cv2.warpPerspective(frame, self.cal.H, (board.CANVAS_SIZE, board.CANVAS_SIZE))
         draw_board_lines(warped)
         for pos, s in c.marks:

@@ -104,16 +104,22 @@ class Calibrator:
         self.H_inv = inverse
 
     def to_board(self, pt: tuple[float, float]) -> tuple[float, float]:
+        if self.H is None:
+            raise ValueError("no calibration loaded: H is None — calibrate first")
         p = cv2.perspectiveTransform(np.array([[pt]], np.float32), self.H)[0, 0]
         return float(p[0]), float(p[1])
 
     def to_camera(self, pts: np.ndarray) -> np.ndarray:
+        if self.H_inv is None:
+            raise ValueError("no calibration loaded: H is None — calibrate first")
         return cv2.perspectiveTransform(
             pts.reshape(-1, 1, 2).astype(np.float32), self.H_inv
         ).reshape(-1, 2)
 
     # ---------- persistence ----------
     def save(self) -> None:
+        if self.H is None:
+            raise ValueError("cannot save calibration: no homography fitted yet")
         data = {"H": self.H.tolist(), "canvas": board.CANVAS_SIZE}
         if self.frame_size is not None:
             data["frame"] = list(self.frame_size)
@@ -126,13 +132,32 @@ class Calibrator:
         if not self.path.exists():
             return False
         try:
-            data = json.loads(self.path.read_text())
+            raw = self.path.read_text()
+        except OSError as e:
+            log.warning("cannot read calibration file %s: %s; recalibrate", self.path, e)
+            return False
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as e:
+            log.warning("bad calibration file %s: %s; recalibrate", self.path, e)
+            return False
+        if not isinstance(data, dict):
+            log.warning(
+                "bad calibration file %s: expected a JSON object, got %s; recalibrate",
+                self.path,
+                type(data).__name__,
+            )
+            return False
+        try:
             if data.get("canvas") != board.CANVAS_SIZE:
                 log.warning("calibration canvas size mismatch; recalibrate")
                 return False
             saved = data.get("frame")
             if saved is None:
                 log.warning("calibration has no frame size recorded; assuming it matches")
+            elif not isinstance(saved, (list, tuple)) or len(saved) != 2:
+                log.warning("calibration frame size is malformed; recalibrate")
+                return False
             elif frame_size is not None and tuple(saved) != tuple(frame_size):
                 log.warning(
                     "calibration was made at %s but camera is %s; recalibrate",
@@ -144,7 +169,7 @@ class Calibrator:
             self.frame_size = tuple(saved) if saved is not None else frame_size
             log.info("calibration loaded from %s", self.path)
             return True
-        except (ValueError, KeyError, TypeError, np.linalg.LinAlgError) as e:
+        except (ValueError, KeyError, TypeError, AttributeError, np.linalg.LinAlgError) as e:
             log.warning("bad calibration file: %s", e)
             return False
 
@@ -224,6 +249,7 @@ class Calibrator:
             if view_size[0] <= 0 or view_size[1] <= 0:
                 return
             clicks.append(image_point_from_window(win, x, y, (view_size[0], view_size[1])))
+
         if window_rect is not None:
             try:
                 x, y, w, h = window_rect

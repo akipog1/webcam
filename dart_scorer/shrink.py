@@ -25,7 +25,12 @@ def scale_calibration(
     src: str, dst: str, old_size: tuple[int, int], new_size: tuple[int, int]
 ) -> None:
     """Write ``dst``: the calibration in ``src`` re-expressed for frames resized old_size -> new_size."""
-    data = json.loads(Path(src).read_text())
+    try:
+        data = json.loads(Path(src).read_text())
+    except (OSError, json.JSONDecodeError) as e:
+        raise ValueError(f"cannot read calibration {src!r}: {e}") from e
+    if not isinstance(data, dict) or "H" not in data:
+        raise ValueError(f"calibration {src!r} is not a JSON object with an 'H' matrix")
     s = np.diag([new_size[0] / old_size[0], new_size[1] / old_size[1], 1.0])
     data["H"] = (
         np.array(data["H"], np.float64) @ np.linalg.inv(s)

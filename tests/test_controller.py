@@ -51,6 +51,32 @@ def test_score_updates_game_marks_and_csv(ctl):
     )
 
 
+def test_score_advances_turn_after_detector_rearms_on_removal(ctl):
+    """Fix 5: after 3 darts are pulled, the detector re-arms and the next
+    dart starts a new turn instead of being silently dropped."""
+    for _ in range(3):
+        ctl.score((0, 0), flat(0, 103))
+    assert ctl.game.player.name == "A"
+    ctl.det.rearmed_after_removal = True
+    s = ctl.score((0, 0), flat(0, 103))
+    assert s is not None and s.label == "T20"
+    assert ctl.game.player.name == "B" and len(ctl.game.turn_darts) == 1
+    assert len(ctl.marks) == 1 and len(rows(ctl)) == 4
+
+
+def test_throw_logger_failures_do_not_crash_game(tmp_path, ctl):
+    """Fix 6: a log path in a missing directory must not end the game."""
+    bad = ThrowLogger(str(tmp_path / "missing-dir" / "throws.csv"))
+    ctl.logger = bad
+    s = ctl.score((0, 0), flat(0, 103))
+    assert s is not None and s.label == "T20"
+    assert ctl.game.player.remaining == 441
+    # A log that becomes unwritable mid-game is skipped, not fatal.
+    ctl.logger = ThrowLogger(str(tmp_path / "throws.csv"))
+    ctl.logger._broken = True
+    assert ctl.score((0, 0), flat(0, 103)) is not None
+
+
 def test_rejected_darts_not_logged_or_marked(ctl):
     """Regression: darts after the turn is full used to be logged and marked."""
     for _ in range(3):
@@ -153,6 +179,17 @@ def test_throw_logger_does_not_rewrite_header(tmp_path):
     ThrowLogger(p)
     ThrowLogger(p)
     assert len(open(p).read().splitlines()) == 1
+
+
+def test_parse_args_rejects_invalid_tip_method_and_camera_side():
+    with pytest.raises(SystemExit):
+        parse_args(["--tip-method", "sideways"])
+    with pytest.raises(SystemExit):
+        parse_args(["--camera-side", "diagonal"])
+    with pytest.raises(ValueError, match="invalid tip_method"):
+        DetectorConfig(tip_method="sideways")
+    with pytest.raises(ValueError, match="invalid camera_side"):
+        DetectorConfig(camera_side="diagonal")
 
 
 def test_parse_args_defaults_and_overrides():
