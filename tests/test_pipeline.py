@@ -135,6 +135,32 @@ def test_calibration_file_roundtrip_and_size_check(world, tmp_path):
     assert wrong.H is None
 
 
+def test_calibration_load_rejects_non_dict_and_unreadable(tmp_path):
+    cal = Calibrator(str(tmp_path / "cal.json"))
+    cal.path.write_text('["not", "an", "object"]')
+    assert not cal.load()
+    assert cal.H is None
+    cal.path.write_text("{not json")
+    assert not cal.load()
+    assert cal.H is None
+    cal.path.write_text(json.dumps({"canvas": 999, "H": [[1, 0, 0], [0, 1, 0], [0, 0, 1]]}))
+    assert not cal.load()
+    # A directory in place of the file: read fails, load returns False, no crash.
+    cal2 = Calibrator(str(tmp_path))
+    assert not cal2.load()
+
+
+def test_calibration_without_homography_raises_clearly(tmp_path):
+    cal = Calibrator(str(tmp_path / "cal.json"))
+    assert cal.H is None
+    with pytest.raises(ValueError, match="no calibration loaded"):
+        cal.to_board((10, 20))
+    with pytest.raises(ValueError, match="no calibration loaded"):
+        cal.to_camera(np.array([[10.0, 20.0]]))
+    with pytest.raises(ValueError, match="no homography fitted"):
+        cal.save()
+
+
 def test_calibration_rejects_malformed_homography(tmp_path):
     cal = Calibrator(str(tmp_path / "cal.json"))
     for bad in (

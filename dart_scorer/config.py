@@ -25,6 +25,18 @@ class DetectorConfig:
     tip_method: str = "fitline"  # fitline | lowest | centroid
     camera_side: str = "bottom"  # where the camera axis meets the board edge: bottom|top|left|right
 
+    def __post_init__(self) -> None:
+        if self.tip_method not in ("fitline", "lowest", "centroid"):
+            raise ValueError(
+                f"invalid tip_method {self.tip_method!r}: "
+                "expected 'fitline', 'lowest' or 'centroid'"
+            )
+        if self.camera_side not in ("bottom", "top", "left", "right"):
+            raise ValueError(
+                f"invalid camera_side {self.camera_side!r}: "
+                "expected 'bottom', 'top', 'left' or 'right'"
+            )
+
 
 @dataclass
 class AppConfig:
@@ -102,10 +114,16 @@ def parse_args(argv: list[str] | None = None) -> AppConfig:
     p.add_argument("--fuse-window", type=int, default=45)
     p.add_argument("--min-cross-angle", type=float, default=20.0)
     for f in fields(DetectorConfig):
+        choices = None
+        if f.name == "tip_method":
+            choices = ("fitline", "lowest", "centroid")
+        elif f.name == "camera_side":
+            choices = ("bottom", "top", "left", "right")
         p.add_argument(
             f"--{f.name.replace('_', '-')}",
             type=parse_bool if f.type in ("bool", bool) else type(f.default),
             default=f.default,
+            choices=choices,
         )
     a = p.parse_args(argv)
     det = DetectorConfig(**{f.name: getattr(a, f.name) for f in fields(DetectorConfig)})

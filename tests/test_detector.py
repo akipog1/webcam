@@ -1,5 +1,6 @@
 import cv2
 import numpy as np
+import pytest
 
 from dart_scorer.config import DetectorConfig
 from dart_scorer.detector import DartDetector, State, estimate_tip
@@ -90,6 +91,16 @@ def test_round_blob_rejected_by_aspect():
     f = blank()
     cv2.circle(f, (100, 100), 12, 220, -1)
     assert feed(d, f, 20) == []
+
+
+def test_estimate_tip_rejects_unknown_method_and_side():
+    f = np.zeros((200, 200), np.uint8)
+    cv2.line(f, (60, 30), (120, 170), 255, 5)
+    c, _ = cv2.findContours(f, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    with pytest.raises(ValueError, match="unknown tip_method"):
+        estimate_tip(c[0], "sideways", "bottom")
+    with pytest.raises(ValueError, match="unknown camera_side"):
+        estimate_tip(c[0], "fitline", "diagonal")
 
 
 def test_fitline_tip_toward_camera_side():

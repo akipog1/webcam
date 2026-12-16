@@ -30,6 +30,22 @@ def clip(tmp_path):
     return path, str(cal.path)
 
 
+def test_app_releases_camera_when_video_cannot_open(tmp_path, monkeypatch):
+    """Fix 1: an early return (camera/video will not open) must still
+    release the source and close windows instead of leaking them."""
+    destroyed = []
+    monkeypatch.setattr(cv2, "destroyAllWindows", lambda: destroyed.append(True))
+    cfg = AppConfig(
+        video=str(tmp_path / "missing.mp4"),
+        calibration_file=str(tmp_path / "missing.json"),
+        log_file=str(tmp_path / "t.csv"),
+        players=["A"],
+    )
+    a = app_mod.App(cfg)
+    a.run()  # must return cleanly, not raise
+    assert destroyed == [True]
+
+
 def test_app_replays_clip_and_scores(clip, tmp_path, monkeypatch):
     path, calfile = clip
     calls = {"n": 0}

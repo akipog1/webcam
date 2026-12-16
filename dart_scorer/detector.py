@@ -58,6 +58,10 @@ class DartDetector:
         self._last_mask: Optional[np.ndarray] = None
         self.last_mask: Optional[np.ndarray] = None
         self.last_detection: Optional[Detection] = None
+        #: True once the detector has re-armed itself after the darts of a
+        #: full turn were removed (WAIT_REMOVAL -> WAIT_THROW). The controller
+        #: uses this to advance the game turn; a manual baseline does not set it.
+        self.rearmed_after_removal = False
 
     # ---------- preprocessing ----------
     def preprocess(self, frame: np.ndarray) -> np.ndarray:
@@ -87,6 +91,7 @@ class DartDetector:
         self.turn_baseline = img.copy()
         self.darts_this_turn = 0
         self._settle_count = 0
+        self.rearmed_after_removal = False
         self.state = State.WAIT_THROW
         log.info("baseline captured")
 
@@ -104,6 +109,7 @@ class DartDetector:
         self.darts_this_turn = max(0, self.darts_this_turn - 1)
         self._settle_count = 0
         self._last_mask = None
+        self.rearmed_after_removal = False
         if self.state != State.WAIT_BASELINE:
             self.reference = self.preprocess(frame)
             self.state = State.WAIT_THROW
@@ -122,6 +128,8 @@ class DartDetector:
                 if self._settle_count >= self.cfg.settle_frames:
                     log.info("darts removed; ready for next turn")
                     self.capture_baseline(frame)
+                    # capture_baseline() clears this; the re-arm itself is the signal.
+                    self.rearmed_after_removal = True
             else:
                 self._settle_count = 0
             return None
@@ -218,7 +226,16 @@ def estimate_tip(
         end nearest that edge. Works for side-mounted cameras with ``left``/``right``.
     """
     pts = contour.reshape(-1, 2).astype(np.float32)
-    side_vec = {"bottom": (0, 1), "top": (0, -1), "left": (-1, 0), "right": (1, 0)}[camera_side]
+    if method not in ("fitline", "lowest", "centroid"):
+        raise ValueError(
+            f"unknown tip_method {method!r}: expected 'fitline', 'lowest' or 'centroid'"
+        )
+    side_vecs = {"bottom": (0, 1), "top": (0, -1), "left": (-1, 0), "right": (1, 0)}
+    if camera_side not in side_vecs:
+        raise ValueError(
+            f"unknown camera_side {camera_side!r}: expected 'bottom', 'top', 'left' or 'right'"
+        )
+    side_vec = side_vecs[camera_side]
     if method == "centroid":
         m = pts.mean(axis=0)
         return float(m[0]), float(m[1])

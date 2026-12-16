@@ -51,30 +51,44 @@ class ThrowLogger:
 
     def __init__(self, path: str) -> None:
         self.path = Path(path)
+        #: True once opening/writing the log has failed; logging is then
+        #: skipped (with a warning) instead of crashing the game.
+        self._broken = False
         if not self.path.exists():
-            with self.path.open("w", newline="") as f:
-                csv.writer(f).writerow(self.FIELDS)
+            try:
+                with self.path.open("w", newline="") as f:
+                    csv.writer(f).writerow(self.FIELDS)
+            except OSError as e:
+                self._broken = True
+                log.warning("cannot open throw log %s: %s; throws will not be logged", path, e)
 
     def log(self, player: str, raw, flat, s: Score, source: str = "auto") -> None:
+        if self._broken:
+            return
+
         def fmt(p, i):
             return "" if p is None else f"{p[i]:.1f}"
 
-        with self.path.open("a", newline="") as f:
-            csv.writer(f).writerow(
-                [
-                    datetime.now().isoformat(timespec="milliseconds"),
-                    player,
-                    fmt(raw, 0),
-                    fmt(raw, 1),
-                    fmt(flat, 0),
-                    fmt(flat, 1),
-                    s.ring,
-                    s.sector or "",
-                    s.points,
-                    s.label,
-                    source,
-                ]
-            )
+        try:
+            with self.path.open("a", newline="") as f:
+                csv.writer(f).writerow(
+                    [
+                        datetime.now().isoformat(timespec="milliseconds"),
+                        player,
+                        fmt(raw, 0),
+                        fmt(raw, 1),
+                        fmt(flat, 0),
+                        fmt(flat, 1),
+                        s.ring,
+                        s.sector or "",
+                        s.points,
+                        s.label,
+                        source,
+                    ]
+                )
+        except OSError as e:
+            self._broken = True
+            log.warning("cannot write throw log %s: %s; throws will not be logged", self.path, e)
 
 
 class Controller:
@@ -108,6 +122,22 @@ class Controller:
         return self.score(tip.raw, tip.flat, source=f"auto-{tip.method}")
 
     def score(self, raw, flat, source: str = "auto") -> Optional[Score]:
+        # The detector re-arms itself once the darts of a full turn are
+        # pulled (WAIT_REMOVAL -> WAIT_THROW); that is the signal the turn
+        # is over, so advance the game instead of silently dropping the
+        # next dart as "turn_full". A manual baseline ('b') does not set
+        # the flag, so a 4th dart without a removal is still rejected.
+        rearmed = self.det.rearmed_after_removal and (
+            self.det2 is None or self.det2.rearmed_after_removal
+        )
+        if rearmed:
+            self.det.rearmed_after_removal = False
+            if self.det2 is not None:
+                self.det2.rearmed_after_removal = False
+            if self.game.winner is None and self.game.turn_over:
+                self.game.next_turn()
+                self.marks.clear()
+                self.message = f"{self.game.player.name} to throw"
         s = score_point(*flat)
         if not self._accept(s):
             return None
