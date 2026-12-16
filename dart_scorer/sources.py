@@ -62,9 +62,11 @@ class Camera:
         self.fps = 30.0
         self._prefetched: Optional[np.ndarray] = None
         self._aspect_warned = False
+        self._closed = False
         self.open()
 
     def open(self) -> bool:
+        self._closed = False
         if self.cap is not None:
             self.cap.release()
         self.cap = cv2.VideoCapture(self.index)
@@ -75,6 +77,8 @@ class Camera:
             self.fps = float(fps)
         self._prefetched = None
         if not self.cap.isOpened():
+            self.cap.release()
+            self.cap = None
             return False
         ok, frame = self.cap.read()
         if ok and frame is not None:
@@ -85,7 +89,13 @@ class Camera:
         requested = (self.cfg.width, self.cfg.height)
         if aw > 0 and ah > 0 and not _aspects_match(aw, ah, requested[0], requested[1]):
             self._note_native_size((aw, ah))
-        return True
+        # The device opened but delivered no frame: that is not a usable
+        # camera. Report failure (and drop the handle) so callers do not
+        # treat a dead camera as live; read()'s reconnect loop will retry.
+        log.warning("camera %d opened but delivered no frame", self.index)
+        self.cap.release()
+        self.cap = None
+        return False
 
     def _note_native_size(self, size: tuple[int, int]) -> None:
         self.size = size
@@ -114,6 +124,8 @@ class Camera:
         return self.cap is not None and self.cap.isOpened()
 
     def read(self) -> Optional[np.ndarray]:
+        if self._closed:
+            return None
         for attempt in range(self.cfg.max_reconnect_attempts):
             if self._prefetched is not None:
                 frame = self._prefetched
@@ -135,8 +147,11 @@ class Camera:
         return None
 
     def release(self) -> None:
+        self._closed = True
         if self.cap is not None:
             self.cap.release()
+            self.cap = None
+        self._prefetched = None
 
 
 class VideoFile:
@@ -154,17 +169,22 @@ class VideoFile:
         self.fps = float(fps) if fps and fps > 1 else 30.0
 
     def is_open(self) -> bool:
-        return self.cap.isOpened()
+        return self.cap is not None and self.cap.isOpened()
 
     def read(self) -> Optional[np.ndarray]:
+        if self.cap is None:
+            return None
         ok, frame = self.cap.read()
         return frame if ok and frame is not None else None
 
     def rewind(self) -> None:
-        self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+        if self.cap is not None:
+            self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
 
     def release(self) -> None:
-        self.cap.release()
+        if self.cap is not None:
+            self.cap.release()
+            self.cap = None
 
 
 class Recorder:

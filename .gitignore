@@ -1,5 +1,20 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
 .venv/
+build/
+dist/
 *.egg-info/
+.DS_Store
+Thumbs.db
+*.log
+# Generated at runtime (not shipped): second-camera calibration and
+# session recordings. The tracked sample clips/calibration stay tracked.
+calibration2.json
+session*.mp4
+session*.avi
+*_cam2.mp4
+*_cam2.avi

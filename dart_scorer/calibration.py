@@ -348,15 +348,15 @@ class Calibrator:
                 cv2.destroyWindow(win)
                 self.save()
                 return True
-            if k == ord("r"):
+            if k in (ord("r"), ord("R")):
                 clicks.clear()
                 err = None
                 note = ""
-            elif k == ord("u") and clicks:
+            elif k in (ord("u"), ord("U")) and clicks:
                 clicks.pop()
                 note = ""
-            elif k == ord("a"):
+            elif k in (ord("a"), ord("A")):
                 want_auto = True
-            elif k == ord("q"):
+            elif k in (ord("q"), ord("Q")):
                 cv2.destroyWindow(win)
                 return False

@@ -5,6 +5,8 @@ import pytest
 
 from dart_scorer import app as app_mod
 from dart_scorer.config import AppConfig, DetectorConfig
+from dart_scorer.game import GameState
+from dart_scorer.scorer import parse_score
 from dart_scorer.sources import Recorder, VideoFile
 from synth import AIMS, H, W, add_dart, calibrated, ground_truth, render_board, to_cam
 
@@ -75,3 +77,51 @@ def test_app_replays_clip_and_scores(clip, tmp_path, monkeypatch):
     assert len(lines) == 4  # header + 3 throws
     rec = VideoFile(cfg.record)  # session was recorded for replay
     assert rec.is_open() and rec.size == (W, H)
+
+
+class _FlakyCam:
+    """Live camera that drops out once, then delivers frames again."""
+
+    is_live = True
+    size = (1280, 720)
+
+    def __init__(self, frames):
+        self.frames = list(frames)
+
+    def read(self):
+        return self.frames.pop(0) if self.frames else None
+
+    def is_open(self):
+        return True
+
+
+def _bare_app():
+    a = object.__new__(app_mod.App)
+    a.game = GameState.new(["A", "B"], 501)
+    a.game.add_dart(parse_score("T20"))
+    return a
+
+
+def test_camera_lost_prompt_retry_preserves_game(monkeypatch):
+    import numpy as np
+
+    a = _bare_app()
+    shown = []
+    keys = iter([255, ord("R")])  # ignore other keys, uppercase R retries
+    monkeypatch.setattr(cv2, "imshow", lambda win, img: shown.append((win, img.shape)))
+    monkeypatch.setattr(cv2, "waitKey", lambda ms: next(keys))
+    frame = np.zeros((720, 1280, 3), np.uint8)
+    cam = _FlakyCam([None, frame])  # lost once (reconnect exhausted), then back
+    assert a._read_frame(cam, "Camera", "Dart Scorer") is frame
+    assert shown and shown[0][0] == "Dart Scorer"
+    # Game state survived the dropout untouched.
+    assert a.game.player.remaining == 441
+    assert [s.label for s in a.game.turn_darts] == ["T20"]
+
+
+def test_camera_lost_prompt_quit_returns_none(monkeypatch):
+    a = _bare_app()
+    monkeypatch.setattr(cv2, "imshow", lambda *args: None)
+    monkeypatch.setattr(cv2, "waitKey", lambda ms: ord("Q"))
+    assert a._read_frame(_FlakyCam([None]), "Camera", "Dart Scorer") is None
+    assert a.game.player.remaining == 441
