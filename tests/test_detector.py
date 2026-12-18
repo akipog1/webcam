@@ -46,6 +46,57 @@ def test_waits_for_baseline():
     assert d.state == State.WAIT_BASELINE
 
 
+def test_identical_frames_skip_processing(monkeypatch):
+    d = DartDetector(cfg())
+    frame = blank()
+    d.capture_baseline(frame)
+    calls = 0
+    original = d.preprocess
+
+    def counted_preprocess(value):
+        nonlocal calls
+        calls += 1
+        return original(value)
+
+    monkeypatch.setattr(d, "preprocess", counted_preprocess)
+    assert d.update(frame) is None
+    assert calls == 0
+    assert d.state == State.WAIT_THROW
+
+
+def test_identical_frame_removal_sets_rearmed_after_removal():
+    # Regression: PR #8's identical-frame WAIT_REMOVAL path called
+    # capture_baseline() without setting rearmed_after_removal, so the
+    # controller would never auto-advance after the darts were pulled and
+    # the board returned to the exact baseline frame.
+    d = DartDetector(cfg())
+    d.capture_baseline(blank())
+    darts = [(40, 40, 60, 120), (140, 40, 160, 120), (240, 40, 260, 120)]
+    for i in range(3):
+        feed(d, with_darts(darts[: i + 1]), 20)
+    assert d.state == State.WAIT_REMOVAL
+    assert not d.rearmed_after_removal
+    feed(d, blank(), 10)  # bit-identical to the turn baseline
+    assert d.state == State.WAIT_THROW and d.darts_this_turn == 0
+    assert d.rearmed_after_removal
+
+
+def test_dense_speckle_counts_as_idle_not_hand_motion():
+    # 2x2 speckles on a 5px grid: the raw thresholded count exceeds
+    # hand_motion_area, but the morphology opening removes every speckle,
+    # so the cleaned mask is empty and the frame is idle. Threshold
+    # decisions must use the cleaned mask, not the raw count.
+    d = DartDetector(cfg())
+    d.capture_baseline(blank())
+    speckled = blank()
+    for y in range(3, H - 3, 5):
+        for x in range(3, W - 3, 5):
+            speckled[y : y + 2, x : x + 2] = 255
+    assert feed(d, speckled, 20) == []
+    assert d.state == State.WAIT_THROW
+    assert cv2.countNonZero(d.last_mask) == 0
+
+
 def test_scores_each_dart_once_and_only_newest():
     d = DartDetector(cfg())
     d.capture_baseline(blank())
