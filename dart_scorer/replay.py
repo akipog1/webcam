@@ -9,6 +9,15 @@ compare against the scores you actually threw.
 the frame captured at each detection, labelled with its score. Without
 ``--expect`` the sheet is labelled detected-only/unverified.
 
+``--resize WIDTHxHEIGHT`` processes every frame at that size before
+detection (e.g. ``--resize 1280x720`` for 1080p footage, whose dart contours
+exceed the 720p-tuned detector thresholds at native size); a calibration
+file must then have been made at the resized size. ``--auto-calibrate``
+detects the board on the baseline frame instead of loading
+``--calibration`` (the two are mutually exclusive); ``--auto-calibrate2``
+does the same for the second camera's clip. Auto-calibration is a proposal
+with no ground truth behind it, so check the rings on the proof sheet.
+
 ``expected.txt``: scores in throw order, whitespace or comma separated, ``#``
 comments allowed (``T20 D16 S5 50 25 0``). Compare by parsed score, so ``5`` == ``S5``.
 The clip must start with an empty board (the baseline is taken at
@@ -20,10 +29,11 @@ from __future__ import annotations
 import argparse
 import sys
 from dataclasses import dataclass, field, fields
-from itertools import zip_longest
+from itertools import chain, islice, zip_longest
 from pathlib import Path
-from typing import Iterable, Optional, Sequence
+from typing import Iterable, Iterator, Optional, Sequence
 
+import cv2
 import numpy as np
 
 from .calibration import Calibrator
@@ -81,6 +91,58 @@ def parse_expected(text: str) -> list[Score]:
         line = line.split("#", 1)[0]
         out += [parse_score(tok) for tok in line.replace(",", " ").split()]
     return out
+
+
+def parse_resize(text: str) -> tuple[int, int]:
+    """Parse a ``--resize WIDTHxHEIGHT`` value; bad values fail fast."""
+    parts = text.lower().split("x")
+    if len(parts) != 2:
+        raise ValueError(f"--resize must be WIDTHxHEIGHT (got {text!r})")
+    try:
+        width, height = (int(p) for p in parts)
+    except ValueError:
+        raise ValueError(f"--resize must be WIDTHxHEIGHT (got {text!r})") from None
+    if width <= 0 or height <= 0:
+        raise ValueError(f"--resize dimensions must be positive (got {text!r})")
+    return width, height
+
+
+def _resized_frames(
+    frames: Iterable[np.ndarray], size: Optional[tuple[int, int]]
+) -> Iterator[np.ndarray]:
+    """Yield frames at ``size`` (native size when None), resizing before detection."""
+    for frame in frames:
+        if size is None or (frame.shape[1], frame.shape[0]) == size:
+            yield frame
+        else:
+            shrinking = size[0] * size[1] < frame.shape[1] * frame.shape[0]
+            yield cv2.resize(
+                frame, size, interpolation=cv2.INTER_AREA if shrinking else cv2.INTER_LINEAR
+            )
+
+
+def _auto_calibrate(
+    frames: Iterable[np.ndarray], baseline_frame: int, label: str = ""
+) -> tuple[Iterator[np.ndarray], Calibrator, float]:
+    """Buffer up to the baseline frame, auto-fit the board on it, and return a
+    frame iterator that replays the buffered frames first, so detection sees
+    exactly the frames it would have without auto-calibration."""
+    if baseline_frame < 1:
+        raise ValueError(f"--baseline-frame must be >= 1 (got {baseline_frame})")
+    buffered = list(islice(frames, baseline_frame))
+    if len(buffered) < baseline_frame:
+        raise ValueError(
+            f"--baseline-frame {baseline_frame} is past the end of the clip "
+            f"({len(buffered)} frames)"
+        )
+    cal = Calibrator()
+    confidence = cal.auto_fit(buffered[-1])
+    if confidence is None:
+        raise ValueError(
+            f"auto-calibration{label} found no confident board fit on the baseline "
+            f"frame ({baseline_frame}); supply a calibration file instead"
+        )
+    return chain(buffered, frames), cal, confidence
 
 
 def replay(
@@ -245,9 +307,34 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Replay a clip and compare with expected scores")
     ap.add_argument("video")
     ap.add_argument("--expect", help="file with the scores in throw order")
-    ap.add_argument("--calibration", default="calibration.json")
+    ap.add_argument(
+        "--calibration",
+        help="calibration file (default calibration.json; not with --auto-calibrate)",
+    )
+    ap.add_argument(
+        "--auto-calibrate",
+        action="store_true",
+        help="detect the board on the baseline frame instead of loading --calibration",
+    )
     ap.add_argument("--video2", help="second camera's clip: enables two-camera fusion")
-    ap.add_argument("--calibration2", default="calibration2.json")
+    ap.add_argument(
+        "--calibration2",
+        help="second camera's calibration file (default calibration2.json; "
+        "not with --auto-calibrate2)",
+    )
+    ap.add_argument(
+        "--auto-calibrate2",
+        action="store_true",
+        help="detect the board on the second clip's baseline frame "
+        "instead of loading --calibration2",
+    )
+    ap.add_argument(
+        "--resize",
+        type=parse_resize,
+        metavar="WIDTHxHEIGHT",
+        help="process frames at this size before detection (e.g. 1280x720 for "
+        "1080p footage); calibration files must match the resized size",
+    )
     ap.add_argument("--camera-side2", choices=("bottom", "top", "left", "right"), default="bottom")
     ap.add_argument("--fuse-window", type=int, default=45)
     ap.add_argument("--min-cross-angle", type=float, default=20.0)
@@ -277,45 +364,85 @@ def main(argv: list[str] | None = None) -> int:
             choices=choices,
         )
     a = ap.parse_args(argv)
+    if a.auto_calibrate and a.calibration:
+        ap.error("--auto-calibrate and --calibration are mutually exclusive")
+    if a.auto_calibrate2 and a.calibration2:
+        ap.error("--auto-calibrate2 and --calibration2 are mutually exclusive")
+    if a.auto_calibrate2 and not a.video2:
+        ap.error("--auto-calibrate2 needs --video2")
     cfg = DetectorConfig(**{f.name: getattr(a, f.name) for f in fields(DetectorConfig)})
+    calibration = a.calibration or "calibration.json"
+    calibration2 = a.calibration2 or "calibration2.json"
 
     vf = VideoFile(a.video)
     if not vf.is_open():
         print(f"cannot open {a.video}", file=sys.stderr)
         return 2
-    cal = Calibrator(a.calibration)
-    if not cal.load(vf.size):
-        print(
-            f"no usable calibration at {a.calibration} for {vf.size[0]}x{vf.size[1]} video",
-            file=sys.stderr,
-        )
-        return 2
+    processed = a.resize or vf.size
+    cal = None
+    cal_desc = ""
+    if not a.auto_calibrate:
+        cal = Calibrator(calibration)
+        if not cal.load(processed):
+            print(
+                f"no usable calibration at {calibration} for "
+                f"{processed[0]}x{processed[1]} processed video "
+                f"(native {vf.size[0]}x{vf.size[1]})",
+                file=sys.stderr,
+            )
+            vf.release()
+            return 2
+        cal_desc = f"calibration file {Path(calibration).name}"
     expected = []
     if a.expect:
         with open(a.expect) as fh:
             expected = parse_expected(fh.read())
     vf2 = None
+    cal2_desc = ""
     try:
+        frames = _resized_frames(_video_frames(vf), a.resize)
+        if a.auto_calibrate:
+            frames, cal, confidence = _auto_calibrate(frames, a.baseline_frame)
+            cal_desc = f"auto-calibrated on frame {a.baseline_frame} (confidence {confidence:.2f})"
+            print(f"auto-calibration: confidence {confidence:.2f} on frame {a.baseline_frame}")
         if a.video2:
             vf2 = VideoFile(a.video2)
-            cal2 = Calibrator(a.calibration2)
             if not vf2.is_open():
                 print(f"cannot open {a.video2}", file=sys.stderr)
                 vf.release()
                 return 2
-            if not cal2.load(vf2.size):
-                print(
-                    f"no usable calibration at {a.calibration2} for {vf2.size[0]}x{vf2.size[1]} video",
-                    file=sys.stderr,
+            processed2 = a.resize or vf2.size
+            cal2 = None
+            if not a.auto_calibrate2:
+                cal2 = Calibrator(calibration2)
+                if not cal2.load(processed2):
+                    print(
+                        f"no usable calibration at {calibration2} for "
+                        f"{processed2[0]}x{processed2[1]} processed video "
+                        f"(native {vf2.size[0]}x{vf2.size[1]})",
+                        file=sys.stderr,
+                    )
+                    vf.release()
+                    vf2.release()
+                    return 2
+                cal2_desc = f"calibration file {Path(calibration2).name}"
+            frames2 = _resized_frames(_video_frames(vf2), a.resize)
+            if a.auto_calibrate2:
+                frames2, cal2, confidence2 = _auto_calibrate(
+                    frames2, a.baseline_frame, label=" (camera 2)"
                 )
-                vf.release()
-                vf2.release()
-                return 2
+                cal2_desc = (
+                    f"auto-calibrated on frame {a.baseline_frame} (confidence {confidence2:.2f})"
+                )
+                print(
+                    "auto-calibration (camera 2): "
+                    f"confidence {confidence2:.2f} on frame {a.baseline_frame}"
+                )
             import dataclasses
 
             res = replay_dual(
-                _video_frames(vf),
-                _video_frames(vf2),
+                frames,
+                frames2,
                 cal,
                 cal2,
                 cfg,
@@ -329,7 +456,7 @@ def main(argv: list[str] | None = None) -> int:
             vf2.release()
         else:
             res = replay(
-                _video_frames(vf),
+                frames,
                 cal,
                 cfg,
                 expected,
@@ -346,9 +473,10 @@ def main(argv: list[str] | None = None) -> int:
     print(format_table(res))
     if a.proof_sheet:
         notes = [
-            f"calibration file {Path(a.calibration).name}"
-            + (f" + {Path(a.calibration2).name} (two-camera fusion)" if a.video2 else "")
+            cal_desc
+            + (f" + {cal2_desc} (two-camera fusion)" if a.video2 else "")
             + f", video {vf.size[0]}x{vf.size[1]}"
+            + (f" processed {processed[0]}x{processed[1]}" if a.resize else "")
             + f", camera_side={cfg.camera_side}, tip_method={cfg.tip_method}"
         ]
         try:

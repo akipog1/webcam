@@ -114,3 +114,76 @@ def test_cli_end_to_end(tmp_path, scene, capsys):
     cal.frame_size = (W, H)
     cal.save()
     assert main(common + ["--baseline-frame", "0"]) == 2
+
+
+def test_parse_resize():
+    from dart_scorer.replay import parse_resize
+
+    assert parse_resize("1280x720") == (1280, 720)
+    assert parse_resize("640X480") == (640, 480)
+    for bad in ("1280", "1280x", "x720", "0x720", "1280x-1", "wide", "1x2x3"):
+        with pytest.raises(ValueError, match="--resize"):
+            parse_resize(bad)
+
+
+def _write_clip(tmp_path, frames, size=(W, H), name="clip.avi"):
+    clip = str(tmp_path / name)
+    rec = Recorder(clip, 30, size)
+    for f in frames:
+        rec.write(cv2.resize(f, size) if (f.shape[1], f.shape[0]) != size else f)
+    rec.release()
+    return clip
+
+
+def test_cli_resize_restores_detection_on_upscaled_clip(tmp_path, scene, capsys):
+    cal, frames = scene
+    clip = _write_clip(tmp_path, frames, size=(1920, 1080))
+    cal.path = tmp_path / "cal.json"
+    cal.frame_size = (W, H)  # calibration made at the processed (720p) size
+    cal.save()
+    exp = tmp_path / "exp.txt"
+    exp.write_text("T20 D16 S5 S19\n")
+    common = [clip, "--calibration", str(cal.path), "--settle-frames", "5", "--min-area", "40"]
+    # Without --resize the 720p calibration does not fit the 1080p clip.
+    assert main(common + ["--expect", str(exp)]) == 2
+    sheet = tmp_path / "sheet.png"
+    assert (
+        main(common + ["--expect", str(exp), "--resize", "1280x720", "--proof-sheet", str(sheet)])
+        == 0
+    )
+    assert "4/4 correct" in capsys.readouterr().out
+    assert sheet.exists() and sheet.stat().st_size > 0
+    with pytest.raises(SystemExit) as exc:
+        main(common + ["--resize", "huge"])
+    assert exc.value.code == 2
+
+
+def test_cli_auto_calibrate(tmp_path, scene, capsys, monkeypatch):
+    cal, frames = scene
+    clip = _write_clip(tmp_path, frames)
+    exp = tmp_path / "exp.txt"
+    exp.write_text("T20 D16 S5 S19\n")
+    common = [clip, "--settle-frames", "5", "--min-area", "40", "--expect", str(exp)]
+
+    def fake_auto_fit(self, frame, **kwargs):
+        self.set_matrix(cal.H)
+        self.frame_size = (frame.shape[1], frame.shape[0])
+        return 0.9
+
+    monkeypatch.setattr("dart_scorer.replay.Calibrator.auto_fit", fake_auto_fit)
+    assert main(common + ["--auto-calibrate"]) == 0
+    out = capsys.readouterr().out
+    assert "auto-calibration: confidence 0.90" in out and "4/4 correct" in out
+
+    # --auto-calibrate and an explicit --calibration conflict.
+    with pytest.raises(SystemExit) as exc:
+        main(common + ["--auto-calibrate", "--calibration", "cal.json"])
+    assert exc.value.code == 2
+    with pytest.raises(SystemExit) as exc:
+        main(common + ["--auto-calibrate2"])
+    assert exc.value.code == 2
+
+    # No confident fit: clean exit 2, no scores claimed.
+    monkeypatch.setattr("dart_scorer.replay.Calibrator.auto_fit", lambda self, frame, **kw: None)
+    assert main(common + ["--auto-calibrate"]) == 2
+    assert "no confident board fit" in capsys.readouterr().err
