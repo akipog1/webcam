@@ -72,6 +72,18 @@ so you can sweep settings against the same clip. Add `--proof-sheet proof.png` t
 proof sheet of the same run — the frame at each detection, labelled with its score, with calibration
 rings and tip markers. Without `--expect` the sheet is labelled detected-only/unverified.
 
+For footage shot above 720p (where dart contours exceed the detector's tuned `max_area`), add
+`--resize 1280x720` to process frames at 720p before detection; a calibration file must then have been
+made at the resized size. With no calibration file for a clip, `--auto-calibrate` detects the board on
+the baseline frame instead (mutually exclusive with `--calibration`; `--auto-calibrate2` does the same
+for `--video2`). Auto-calibration prints its confidence and is unverified without `--expect` scores —
+check the rings on the proof sheet before trusting it, e.g.:
+
+```bash
+python -m dart_scorer.replay Darts_Testvideo_9_1.mp4 --resize 1280x720 --auto-calibrate \
+    --camera-side right --proof-sheet proof.png
+```
+
 Detector timing can be measured reproducibly with `python tools/benchmark_detector.py`
 (synthetic 720p frames: identical idle, noisy idle, and changed/dart frames; see `--help`).
 
