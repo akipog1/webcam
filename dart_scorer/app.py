@@ -16,7 +16,7 @@ from .config import AppConfig, parse_args
 from .controller import Action, Controller, ThrowLogger  # ThrowLogger re-exported
 from .detector import DartDetector
 from .fusion import DetectionPairer, fuse
-from .game import GameState
+from .game import ALL_CRICKET_KEYS, CricketGameState, GameState, new_game
 from .layout import apply_layout, compute_layout, image_point_from_window, screen_size
 from .sources import Camera, Recorder, VideoFile, open_source, open_source2  # Camera re-exported
 from .live_dashboard import LiveDashboard
@@ -41,7 +41,7 @@ class App:
         self.cam = open_source(cfg)
         self.cal = Calibrator(cfg.calibration_file)
         self.det = DartDetector(cfg.detector)
-        self.game = GameState.new(cfg.players, cfg.game, cfg.double_out)
+        self.game = new_game(cfg.players, cfg.game, cfg.double_out)
         self.ctl = Controller(self.game, self.det, self.cal, ThrowLogger(cfg.log_file))
         self.recorder: Optional[Recorder] = None
         # optional second camera: independent detector, fused on each detection
@@ -126,10 +126,11 @@ class App:
         w, h = max(int(size[0]), 640), max(int(size[1]), 360)
         img = np.zeros((h, w, 3), np.uint8)
         g, p = self.game, self.game.player
+        score_line = _hud_player_line(g, p)
         lines = [
             f"{label} lost",
             "Check the camera connection, then press R to retry or Q to quit.",
-            f"{p.name}: {p.remaining}   Darts: "
+            f"{score_line}   Darts: "
             f"{' '.join(s.label for s in g.turn_darts) or '-'}   turn {g.turn_total}",
             "Game state is preserved while you reconnect.",
         ]
@@ -371,7 +372,7 @@ class App:
             cv2.circle(disp, (int(d.tip[0]), int(d.tip[1])), 5, (0, 0, 255), -1)
         g, p, c = self.game, self.game.player, self.ctl
         lines = [
-            f"{p.name}: {p.remaining}   avg {p.three_dart_average:.1f}",
+            _hud_player_line(g, p),
             f"Darts: {' '.join(s.label for s in g.turn_darts) or '-'}   turn {g.turn_total}",
             f"[{self.det.state.value}{'/' + self.det2.state.value if self.det2 else ''}] {c.message}",
         ]
@@ -384,7 +385,7 @@ class App:
             cv2.putText(
                 disp, t, (20, 35 + 32 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2
             )
-        others = "  ".join(f"{q.name}:{q.remaining}" for q in g.players)
+        others = _hud_others_line(g)
         cv2.putText(
             disp, others, (20, disp.shape[0] - 20), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2
         )
@@ -413,6 +414,22 @@ class App:
         )
         if self.cfg.debug and self.det.last_mask is not None:
             cv2.imshow("Mask", self.det.last_mask)
+
+
+def _hud_player_line(game: GameState | CricketGameState, player) -> str:
+    if isinstance(game, CricketGameState):
+        m = player.marks
+        marks = " ".join(
+            f"{k}:{m[k]}" if k != "bull" else f"B:{m[k]}" for k in ALL_CRICKET_KEYS
+        )
+        return f"Cricket {player.name}: {player.points} pts  avg {player.three_dart_average:.1f}  [{marks}]"
+    return f"{player.name}: {player.remaining}   avg {player.three_dart_average:.1f}"
+
+
+def _hud_others_line(game: GameState | CricketGameState) -> str:
+    if isinstance(game, CricketGameState):
+        return "  ".join(f"{q.name}:{q.points}pts" for q in game.players)
+    return "  ".join(f"{q.name}:{q.remaining}" for q in game.players)
 
 
 def draw_board_lines(img: np.ndarray, color=(0, 255, 255)) -> None:

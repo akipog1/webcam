@@ -17,7 +17,7 @@ import numpy as np
 
 from .calibration import Calibrator
 from .detector import DartDetector, Detection, State
-from .game import GameState
+from .game import CricketGameState, GameState
 from .scorer import Score, parse_score, score_point
 
 log = logging.getLogger("dart_scorer")
@@ -129,7 +129,11 @@ class ThrowLogger:
 
 class Controller:
     def __init__(
-        self, game: GameState, det: DartDetector, cal: Calibrator, logger: ThrowLogger
+        self,
+        game: GameState | CricketGameState,
+        det: DartDetector,
+        cal: Calibrator,
+        logger: ThrowLogger,
     ) -> None:
         self.game, self.det, self.cal, self.logger = game, det, cal, logger
         #: second detector in two-camera mode; kept in step with ``det`` on b/n/undo
@@ -147,7 +151,10 @@ class Controller:
         if len(self.game.turn_darts) == before:
             self.message = f"Ignored {s.label}: {r.message}"
             return False
-        self.message = f"{s.label} ({s.points})  {r.message}"
+        if isinstance(self.game, CricketGameState):
+            self.message = f"{s.label}  {r.message}" if r.message else f"{s.label}"
+        else:
+            self.message = f"{s.label} ({s.points})  {r.message}"
         return True
 
     def on_detection(self, d: Detection) -> Optional[Score]:
