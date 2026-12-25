@@ -226,6 +226,11 @@ def _quad_area(p: np.ndarray) -> float:
 MAX_DRIFT = 0.22  # anchors may move this fraction of their own radius away from the start
 MIN_AREA_FRAC = 0.6  # ...and the anchor quad must keep this much of its starting area
 
+# Post-fit sanity budgets (full-resolution image px unless noted).
+SANITY_MAX_BULL_FRAC = 0.22  # bull reprojection vs detected bull, as a fraction of anchor radius
+SANITY_MAX_ANCHOR_EDGE_PX = 26.0  # mean chamfer distance at the four outer-double wires
+SANITY_MIN_QUAD_AREA_FRAC = 0.42  # outer-wire quad vs mean anchor radius (inscribed-square model)
+
 
 def _refine(
     ch: _Chamfer, H_ci: np.ndarray, steps=None, drift: float = MAX_DRIFT
@@ -267,6 +272,83 @@ def _refine(
                             p, best_cost, best_H, improved = q, c, H, True
     final_cost, final_H = eval_(p, 3.0)
     return final_H, final_cost
+
+
+def _outer_quad_ok(anchors: np.ndarray) -> bool:
+    """The four outer-double points should form a simple convex quadrilateral."""
+    if anchors.shape != (4, 2):
+        return False
+    contour = anchors.astype(np.float32).reshape(-1, 1, 2)
+    if not cv2.isContourConvex(contour):
+        return False
+    cross = []
+    for i in range(4):
+        a, b, c = anchors[i], anchors[(i + 1) % 4], anchors[(i + 2) % 4]
+        cross.append((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]))
+    return all(c > 0 for c in cross) or all(c < 0 for c in cross)
+
+
+def _chamfer_mean_at_canvas(
+    ch: _Chamfer, H_ci: np.ndarray, canvas_pts: np.ndarray, trunc: float
+) -> float:
+    """Mean oriented edge distance for calibration points projected with ``H_ci``."""
+    pts = canvas_pts.reshape(-1, 1, 2).astype(np.float32)
+    q = cv2.perspectiveTransform(pts, H_ci).reshape(-1, 2)
+    dists = []
+    for i, (x, y) in enumerate(q):
+        xi, yi = int(round(x)), int(round(y))
+        if xi < 0 or yi < 0 or xi >= ch.w or yi >= ch.h:
+            dists.append(trunc)
+            continue
+        # At anchor points a single orientation bin can miss the edge; take the best bin.
+        d = float(min(min(ch.dt[k, yi, xi], trunc) for k in range(N_BINS)))
+        dists.append(d)
+    return float(np.mean(dists)) if dists else trunc
+
+
+def sanity_check(
+    frame: np.ndarray,
+    H_cam: np.ndarray,
+    *,
+    bull_img: Optional[tuple[float, float]] = None,
+    mean_edge_px: float = 0.0,
+) -> Optional[str]:
+    """Return a short reason if ``H_cam`` fails post-fit checks, else None."""
+    try:
+        H_ci = np.linalg.inv(H_cam)
+    except np.linalg.LinAlgError:
+        return "homography is singular"
+
+    anchors = cv2.perspectiveTransform(_CANVAS_ANCHORS.reshape(-1, 1, 2), H_ci).reshape(4, 2)
+    if not _outer_quad_ok(anchors):
+        return "outer-double quad is not convex or ordered"
+    bull_cam = cv2.perspectiveTransform(
+        np.array([[board.CENTER]], np.float32), H_ci
+    ).reshape(2)
+    rad = float(np.linalg.norm(anchors - bull_cam, axis=1).mean())
+    if rad < 8.0:
+        return "outer-double quad collapsed"
+    area = _quad_area(anchors)
+    if area < SANITY_MIN_QUAD_AREA_FRAC * 2.0 * rad * rad:
+        return "outer-double quad area too small"
+
+    if bull_img is not None:
+        drift = math.hypot(bull_cam[0] - bull_img[0], bull_cam[1] - bull_img[1])
+        if drift > SANITY_MAX_BULL_FRAC * rad:
+            return f"bull reprojection drift {drift:.1f}px exceeds budget"
+
+    gray = (
+        cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        if frame.ndim == 3
+        else frame
+    )
+    gray = cv2.GaussianBlur(gray, (5, 5), 0)
+    ch = _Chamfer(gray)
+    anchor_mean = _chamfer_mean_at_canvas(ch, H_ci, _CANVAS_ANCHORS, 30.0)
+    budget = min(SANITY_MAX_ANCHOR_EDGE_PX, max(12.0, mean_edge_px * 3.5))
+    if anchor_mean > budget:
+        return f"wire anchors mean edge distance {anchor_mean:.1f}px exceeds {budget:.1f}px"
+    return None
 
 
 # ---------- public API ----------
@@ -314,28 +396,37 @@ def detect_board(
 ) -> Optional[AutoResult]:
     """Find the board in a BGR frame. ``bull`` (x, y in frame px) skips the bull search.
 
-    Returns None if nothing board-like is found.
+    Returns None if nothing board-like is found or post-fit sanity checks fail.
     """
     gray, f = _work_image(frame)
     ch = _Chamfer(gray)
-    centers = [(bull[0] * f, bull[1] * f)] if bull is not None else bull_candidates(gray)
-    best = None
-    for c in centers:
+    if bull is not None:
+        centers = [(bull[0] * f, bull[1] * f)]
+        center_meta = [bull]
+    else:
+        centers = bull_candidates(gray)
+        center_meta = [(c[0] / f, c[1] / f) if f < 1.0 else c for c in centers]
+
+    hyps: list[tuple[float, np.ndarray, tuple[float, float]]] = []
+    for c, c_orig in zip(centers, center_meta):
         r = _fit_around(ch, gray, c)
-        if r is not None and (best is None or r[0] > best[0]):
-            best = r
-    if best is None:
-        return None
-    H_ci = best[1]
-    conf, mean_d = ch.inliers(H_ci, 1.6)
-    S = np.diag([f, f, 1.0])  # original px -> working px
-    H_full = np.linalg.inv(S) @ H_ci  # canvas -> original px
-    if f < 1.0:  # polish at full resolution for the last pixels
-        g_full = cv2.GaussianBlur(
-            cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame, (5, 5), 0
-        )
-        H2, _ = _refine(_Chamfer(g_full), H_full, steps=POLISH_STEPS, drift=POLISH_DRIFT)
-        if H2 is not None:
-            H_full = H2
-    H_cam = np.linalg.inv(H_full)  # original px -> canvas
-    return AutoResult(H=H_cam, confidence=conf, mean_edge_px=mean_d / f)
+        if r is not None:
+            hyps.append((r[0], r[1], c_orig))
+    hyps.sort(key=lambda t: t[0], reverse=True)
+    for score, H_ci, c_orig in hyps:
+        conf, mean_d = ch.inliers(H_ci, 1.6)
+        S = np.diag([f, f, 1.0])  # original px -> working px
+        H_full = np.linalg.inv(S) @ H_ci  # canvas -> original px
+        if f < 1.0:  # polish at full resolution for the last pixels
+            g_full = cv2.GaussianBlur(
+                cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame, (5, 5), 0
+            )
+            H2, _ = _refine(_Chamfer(g_full), H_full, steps=POLISH_STEPS, drift=POLISH_DRIFT)
+            if H2 is not None:
+                H_full = H2
+        H_cam = np.linalg.inv(H_full)  # original px -> canvas
+        mean_px = mean_d / f
+        reason = sanity_check(frame, H_cam, bull_img=c_orig, mean_edge_px=mean_px)
+        if reason is None:
+            return AutoResult(H=H_cam, confidence=conf, mean_edge_px=mean_px)
+    return None

@@ -16,7 +16,10 @@ file must then have been made at the resized size. ``--auto-calibrate``
 detects the board on the baseline frame instead of loading
 ``--calibration`` (the two are mutually exclusive); ``--auto-calibrate2``
 does the same for the second camera's clip. Auto-calibration is a proposal
-with no ground truth behind it, so check the rings on the proof sheet.
+with no ground truth behind it: it also runs post-fit sanity checks (bull
+position, outer-double quad, wire anchors on edges) and may reject marginal
+fits. Raise the bar with ``--auto-calibrate-min-confidence``; always check
+the rings on a ``--proof-sheet``.
 
 ``expected.txt``: scores in throw order, whitespace or comma separated, ``#``
 comments allowed (``T20 D16 S5 50 25 0``). Compare by parsed score, so ``5`` == ``S5``.
@@ -36,7 +39,7 @@ from typing import Iterable, Iterator, Optional, Sequence
 import cv2
 import numpy as np
 
-from .calibration import Calibrator
+from .calibration import AUTO_MIN_CONFIDENCE, Calibrator
 from .config import DetectorConfig, parse_bool
 from .detector import DartDetector
 from .fusion import DetectionPairer, fuse
@@ -122,7 +125,10 @@ def _resized_frames(
 
 
 def _auto_calibrate(
-    frames: Iterable[np.ndarray], baseline_frame: int, label: str = ""
+    frames: Iterable[np.ndarray],
+    baseline_frame: int,
+    label: str = "",
+    min_confidence: float = AUTO_MIN_CONFIDENCE,
 ) -> tuple[Iterator[np.ndarray], Calibrator, float]:
     """Buffer up to the baseline frame, auto-fit the board on it, and return a
     frame iterator that replays the buffered frames first, so detection sees
@@ -136,7 +142,7 @@ def _auto_calibrate(
             f"({len(buffered)} frames)"
         )
     cal = Calibrator()
-    confidence = cal.auto_fit(buffered[-1])
+    confidence = cal.auto_fit(buffered[-1], min_confidence=min_confidence)
     if confidence is None:
         raise ValueError(
             f"auto-calibration{label} found no confident board fit on the baseline "
@@ -316,6 +322,14 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="detect the board on the baseline frame instead of loading --calibration",
     )
+    ap.add_argument(
+        "--auto-calibrate-min-confidence",
+        type=float,
+        default=AUTO_MIN_CONFIDENCE,
+        metavar="0..1",
+        help=f"minimum auto-cal confidence to accept (default {AUTO_MIN_CONFIDENCE}); "
+        "sanity checks may still reject the fit",
+    )
     ap.add_argument("--video2", help="second camera's clip: enables two-camera fusion")
     ap.add_argument(
         "--calibration2",
@@ -402,7 +416,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         frames = _resized_frames(_video_frames(vf), a.resize)
         if a.auto_calibrate:
-            frames, cal, confidence = _auto_calibrate(frames, a.baseline_frame)
+            frames, cal, confidence = _auto_calibrate(
+                frames, a.baseline_frame, min_confidence=a.auto_calibrate_min_confidence
+            )
             cal_desc = f"auto-calibrated on frame {a.baseline_frame} (confidence {confidence:.2f})"
             print(f"auto-calibration: confidence {confidence:.2f} on frame {a.baseline_frame}")
         if a.video2:
@@ -429,7 +445,10 @@ def main(argv: list[str] | None = None) -> int:
             frames2 = _resized_frames(_video_frames(vf2), a.resize)
             if a.auto_calibrate2:
                 frames2, cal2, confidence2 = _auto_calibrate(
-                    frames2, a.baseline_frame, label=" (camera 2)"
+                    frames2,
+                    a.baseline_frame,
+                    label=" (camera 2)",
+                    min_confidence=a.auto_calibrate_min_confidence,
                 )
                 cal2_desc = (
                     f"auto-calibrated on frame {a.baseline_frame} (confidence {confidence2:.2f})"
