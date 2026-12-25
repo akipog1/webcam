@@ -110,6 +110,28 @@ def test_scores_each_dart_once_and_only_newest():
     assert abs(hits2[0].tip[0] - 220) < 5
 
 
+def test_two_darts_in_one_settle_are_both_scored():
+    d = DartDetector(cfg())
+    d.capture_baseline(blank())
+    a = (50, 40, 70, 120)
+    b = (200, 40, 220, 150)
+    hits = feed(d, with_darts([a, b]), 20)
+    assert len(hits) == 2
+    tips = sorted(h.tip[0] for h in hits)
+    assert abs(tips[0] - 70) < 6
+    assert abs(tips[1] - 220) < 6
+
+
+def test_three_darts_in_one_settle_fill_the_turn():
+    d = DartDetector(cfg())
+    d.capture_baseline(blank())
+    darts = [(40, 40, 60, 120), (140, 40, 160, 120), (240, 40, 260, 120)]
+    hits = feed(d, with_darts(darts), 20)
+    assert len(hits) == 3
+    assert d.darts_this_turn == 3
+    assert d.state == State.WAIT_REMOVAL
+
+
 def test_requires_settling():
     d = DartDetector(cfg())
     d.capture_baseline(blank())

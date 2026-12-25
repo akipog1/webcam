@@ -13,7 +13,7 @@ python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\act
 python -m pip install -e ".[test,dev]"
 ```
 
-**2. Verify** the install against the bundled clip (expect **6/6**):
+**2. Verify** the install. `pytest` should pass, and the bundled clip replay should report **6/6**:
 
 ```bash
 python -m pytest
@@ -66,15 +66,17 @@ shipped with the repo. For the bundled sample clip, use
 To run tests and lint checks in the development environment, use `python -m pytest`,
 `python -m ruff check .`, and `python -m ruff format --check .`. Python 3.10+ is required.
 Useful flags: `--debug`, `--recalibrate`, `--no-double-out`, `--game 301`, `--game cricket`,
-`--game-state-file`, `--resume`,
+`--game-state-file`, `--resume`, `--lock-exposure`, `--exposure`, `--gain`,
 plus every detector setting, e.g. `--diff-threshold 25 --settle-frames 20 --tip-method lowest --camera-side left`.
 Cricket and saved games are described in [Games and resume](#games-and-resume).
 
 ## Calibration
 Runs automatically on first start (or `--recalibrate`, or key `c`). Click in order:
-1. Bull centre  2. D20 outer wire (top)  3. D6 outer wire (right)  4. D3 outer wire (bottom)  5. D11 outer wire (left)
+1. Bull centre  2. D20 outer wire  3. D6 outer wire  4. D3 outer wire  5. D11 outer wire
 
 Click the point where the **outer double wire crosses the middle of that number's segment**.
+On a normally hung board the 20 is at the top, the 6 at the right, the 3 at the bottom, and the 11 at the left.
+If the board is rotated, click those same physical segments wherever they sit.
 After 4 points the ideal board is drawn over the live video; check that the rings sit on the wires,
 then press **Enter**. With 5 points RANSAC ignores one bad click. `u` undo, `r` reset, `q` quit.
 The result is saved to `calibration.json` in your working directory and reused next time (not the
@@ -226,7 +228,10 @@ python -m dart_scorer --camera 2 --camera2 3 --players Alice Bob --camera-side2 
 - **Front-facing (on-axis)**: the dart is mostly the flight; use `--tip-method centroid`. Least accurate.
 - Lighting: a ring light or two lamps either side of the board; avoid a single overhead light that throws
   long dart shadows. Fix the camera rigidly – a bumped camera means recalibrating.
-- Lock auto-exposure/white balance in your camera software if you can.
+- Auto-exposure can change the picture enough to look like a dart. Ask the camera to hold exposure with
+  `--lock-exposure`, and optionally set `--exposure VALUE` and `--gain VALUE`. `--exposure` also requests
+  the lock. Many cameras ignore these properties; if the picture still drifts, lock exposure in the camera
+  software. Replay of a video file does not change exposure.
 
 ## Original bugs confirmed (approximate line refs into the original `dart_tracker.py`, not in this repo)
 1. L109-133: every frame re-detects and prints the same dart; no state or deduping.
@@ -256,12 +261,18 @@ python -m dart_scorer --camera 2 --camera2 3 --players Alice Bob --camera-side2 
 | Slow light changes eventually trigger detections | raise `--background-alpha` (0.01→0.03) |
 | Speckle noise in mask (`--debug`) | raise `--morph-kernel` to 5, raise `--blur-kernel` to 7 |
 
-## Known limitations / next steps
-- Single camera: tip depth is ambiguous, so darts close to a wire can land on the wrong side. 2–3 cameras with triangulation (as in commercial systems) fix this.
-- Overlapping darts (robin-hooding, tight groupings) can merge into one blob.
-- Tip estimation is a heuristic; a small ML keypoint model (e.g. YOLO-pose trained on dart tips) would be more accurate.
-- Board rotation is assumed to be standard (20 at top); only the homography corrects small rotation.
-- Auto-exposure changes can trigger false detections; lock camera exposure if possible.
+`Darts_Testvideo_9.mp4` is the longer session those three throws were cut from
+(1057 frames, 1920×1080). It includes later turns, the player walking up to the
+board, and darts being pulled. Those frames are useful for watching a live-style
+session, and they are not a scored regression fixture: `Darts_Testvideo_9_1.mp4`
+is the clean three-dart clip with a saved calibration and `expected.txt`.
+
+## Known limitations
+- Single camera: tip depth is ambiguous, so darts close to a wire can land on the wrong side. A second camera with triangulation fixes this; see [Two cameras](#two-cameras-added-in-v23).
+- Darts that land apart in the same settle window are scored one after another. Darts that touch and merge into one blob, including a robin-hood, still need a manual score.
+- Tip position is estimated from the dart contour. A trained tip model is not included.
+- Auto-calibration searches the full rotation and uses red/green double rings to tell the two 18° wedge phases apart. Sector 20 is still the sector nearest the top of the image, so the board should hang within about 18° of upright. For a larger rotation, calibrate by clicking the physical 20, 6, 3, and 11.
+- `--lock-exposure`, `--exposure`, and `--gain` are requests. A camera that ignores them can still change brightness, and a recording cannot be re-exposed after the fact.
 
 
 ## Live diagnostic dashboard (added in v2.4)

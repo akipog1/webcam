@@ -72,6 +72,7 @@ class Camera:
         self.cap = cv2.VideoCapture(self.index)
         self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.cfg.width)
         self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.cfg.height)
+        self._lock_exposure()
         fps = self.cap.get(cv2.CAP_PROP_FPS)
         if fps and fps > 1:
             self.fps = float(fps)
@@ -96,6 +97,26 @@ class Camera:
         self.cap.release()
         self.cap = None
         return False
+
+    def _lock_exposure(self) -> None:
+        """Ask the camera to hold exposure. Many cameras ignore these properties."""
+        if self.cap is None:
+            return
+        if self.cfg.lock_exposure or self.cfg.exposure is not None:
+            # V4L2 uses 0.25 for manual and 0.75 for auto. Other backends often
+            # treat 0 as off. Try manual first, then the generic off value.
+            if not self.cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.25):
+                self.cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0)
+            if self.cfg.exposure is not None:
+                self.cap.set(cv2.CAP_PROP_EXPOSURE, float(self.cfg.exposure))
+            log.info(
+                "camera %d exposure lock requested (auto=%s exposure=%s)",
+                self.index,
+                self.cap.get(cv2.CAP_PROP_AUTO_EXPOSURE),
+                self.cap.get(cv2.CAP_PROP_EXPOSURE),
+            )
+        if self.cfg.gain is not None:
+            self.cap.set(cv2.CAP_PROP_GAIN, float(self.cfg.gain))
 
     def _note_native_size(self, size: tuple[int, int]) -> None:
         self.size = size

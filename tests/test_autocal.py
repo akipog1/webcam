@@ -25,6 +25,60 @@ def test_detect_board_passes_on_synthetic_board(synth_frame):
     )
 
 
+def _board_with_colored_doubles():
+    """Synthetic board whose doubles alternate red/green like a real board."""
+    _, h2c = ground_truth()
+    canvas = np.full((board.CANVAS_SIZE,) * 2 + (3,), 60, np.uint8)
+    c = (int(board.CENTER[0]), int(board.CENTER[1]))
+    cv2.circle(canvas, c, int(board.DOUBLE_OUTER_PX) + 40, (30, 30, 30), -1)
+    for i in range(20):
+        a0, a1 = i * 18 - 9 - 90, i * 18 + 9 - 90
+        bed = (200, 200, 200) if i % 2 else (40, 40, 40)
+        cv2.ellipse(canvas, c, (int(board.DOUBLE_OUTER_PX),) * 2, 0, a0, a1, bed, -1)
+        ring = (0, 0, 220) if i % 2 == 0 else (0, 180, 0)
+        cv2.ellipse(
+            canvas,
+            c,
+            (int(board.DOUBLE_OUTER_PX),) * 2,
+            0,
+            a0,
+            a1,
+            ring,
+            int(board.DOUBLE_OUTER_PX - board.DOUBLE_INNER_PX),
+        )
+    for r in board.RING_RADII_PX:
+        cv2.circle(canvas, c, int(round(r)), (0, 0, 200), 2)
+    return cv2.warpPerspective(canvas, h2c, (synth_frame_size()[0], synth_frame_size()[1]))
+
+
+def synth_frame_size():
+    from synth import H, W
+
+    return W, H
+
+
+def test_detect_board_finds_a_rotated_board():
+    frame = _board_with_colored_doubles()
+    h, w = frame.shape[:2]
+    # Wedge brightness and double-ring colour both repeat every 36 degrees, so
+    # sector 20 is the peak nearest image-up. 14 degrees stays inside that basin
+    # (half a sector is 18 degrees); a larger spin would name a different sector.
+    angle = 14
+    rot = cv2.getRotationMatrix2D((w / 2, h / 2), angle, 1.0)
+    rotated = cv2.warpAffine(frame, rot, (w, h), borderValue=(70, 70, 70))
+    res = autocal.detect_board(rotated)
+    assert res is not None
+    assert res.confidence >= AUTO_MIN_CONFIDENCE
+    # Canvas 20-centre must land on the physical 20 after the image rotation.
+    _, h2c = ground_truth()
+    twenty = board.polar_to_canvas(300.0, 0.0)
+    cam = cv2.perspectiveTransform(np.array([[twenty]], np.float32), h2c)[0, 0]
+    rotated_twenty = cv2.transform(np.array([[cam]], np.float32), rot)[0, 0]
+    mapped = cv2.perspectiveTransform(np.array([[rotated_twenty]], np.float32), res.H)[0, 0]
+    assert abs(mapped[0] - twenty[0]) < 25
+    assert abs(mapped[1] - twenty[1]) < 25
+
+
 def test_outer_quad_rejects_bowtie():
     bowtie = np.array([[0.0, 0.0], [100.0, 100.0], [100.0, 0.0], [0.0, 100.0]], np.float64)
     assert not autocal._outer_quad_ok(bowtie)

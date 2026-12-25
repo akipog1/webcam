@@ -228,6 +228,12 @@ def test_parse_args_defaults_and_overrides():
     assert cfg.detector.diff_threshold == 40 and cfg.detector.shadow_v_only is False
     assert cfg.detector.tip_method == "lowest" and cfg.detector.camera_side == "left"
     assert cfg.video == "a.mp4" and cfg.record == "b.avi"
+    locked = parse_args(["--lock-exposure", "--exposure", "12.5", "--gain", "3"])
+    assert locked.lock_exposure and locked.exposure == 12.5 and locked.gain == 3.0
+    implied = parse_args(["--exposure", "9"])
+    assert implied.lock_exposure and implied.exposure == 9.0 and implied.gain is None
+    defaults = parse_args([])
+    assert defaults.lock_exposure is False and defaults.exposure is None and defaults.gain is None
 
 
 def test_parse_bool_explicit_values():
