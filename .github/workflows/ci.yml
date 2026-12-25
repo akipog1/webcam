@@ -23,6 +23,13 @@ jobs:
         run: python -m pip install -e ".[test,dev]"
       - name: Run tests
         run: python -m pytest
+      - name: Run Darts_Testvideo regression (when fixture is present)
+        run: |
+          if [ -d darts_testvideo_9_1 ] && [ -f darts_testvideo_9_1/calibration.json ] && [ -f tests/test_darts_testvideo.py ]; then
+            python -m pytest tests/test_darts_testvideo.py -v
+          else
+            echo "Skipping tests/test_darts_testvideo.py (darts_testvideo_9_1 fixture or test not in this checkout yet)."
+          fi
       - name: Check lint
         run: python -m ruff check .
       - name: Check formatting

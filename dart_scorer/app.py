@@ -17,6 +17,7 @@ from .controller import Action, Controller, ThrowLogger  # ThrowLogger re-export
 from .detector import DartDetector
 from .fusion import DetectionPairer, fuse
 from .game import ALL_CRICKET_KEYS, CricketGameState, GameState, new_game
+from .persistence import load_game_state
 from .layout import apply_layout, compute_layout, image_point_from_window, screen_size
 from .sources import Camera, Recorder, VideoFile, open_source, open_source2  # Camera re-exported
 from .live_dashboard import LiveDashboard
@@ -41,8 +42,14 @@ class App:
         self.cam = open_source(cfg)
         self.cal = Calibrator(cfg.calibration_file)
         self.det = DartDetector(cfg.detector)
-        self.game = new_game(cfg.players, cfg.game, cfg.double_out)
-        self.ctl = Controller(self.game, self.det, self.cal, ThrowLogger(cfg.log_file))
+        self.game = self._initial_game(cfg)
+        self.ctl = Controller(
+            self.game,
+            self.det,
+            self.cal,
+            ThrowLogger(cfg.log_file),
+            game_state_file=cfg.game_state_file,
+        )
         self.recorder: Optional[Recorder] = None
         # optional second camera: independent detector, fused on each detection
         self.cam2 = self.cal2 = self.det2 = self.pairer = None
@@ -60,6 +67,19 @@ class App:
             )
             self.pairer = DetectionPairer(cfg.fuse_window)
             self.ctl.det2 = self.det2
+
+    @staticmethod
+    def _initial_game(cfg: AppConfig) -> GameState | CricketGameState:
+        if cfg.resume and cfg.game_state_file:
+            loaded = load_game_state(cfg.game_state_file)
+            if loaded is not None:
+                log.info("resumed game from %s", cfg.game_state_file)
+                return loaded
+            if Path(cfg.game_state_file).exists():
+                log.warning(
+                    "could not load game state from %s; starting fresh", cfg.game_state_file
+                )
+        return new_game(cfg.players, cfg.game, cfg.double_out)
 
     # ---------- calibration ----------
     @staticmethod
