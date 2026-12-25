@@ -18,9 +18,9 @@ High-resolution real footage used as the second accuracy anchor (alongside
 and checked so the overlay rings sit on the wires. It must be used with frames
 resized to 1280×720; the native 1080p size will not load this file.
 
-Root [`expected.txt`](../expected.txt) is the older six-throw list for
-`dart_test_clip/test_clip.mp4`. This clip has three throws, listed in
-[`expected.txt`](expected.txt).
+The six-throw list for `dart_test_clip/test_clip.mp4` is
+[`dart_test_clip/expected.txt`](../dart_test_clip/expected.txt). This clip has three throws,
+listed in [`expected.txt`](expected.txt).
 
 ## Replay (expects 3/3)
 

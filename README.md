@@ -141,7 +141,7 @@ opponent has not closed it. A player wins by closing every target and having str
 than every opponent. A tie does not win. With one player, closing every target wins.
 Hits outside those targets score nothing.
 
-X01 games can be saved and continued later. Saving is off until you pass a file:
+X01 and cricket games can be saved and continued later. Saving is off until you pass a file:
 
 ```bash
 python -m dart_scorer --camera 0 --players Alice Bob --game 501 --game-state-file game.json
@@ -149,11 +149,12 @@ python -m dart_scorer --camera 0 --game-state-file game.json --resume
 ```
 
 The file is rewritten after each accepted dart, undo, score override, and next turn.
-`--resume` loads that file on startup when it exists and is valid. The saved players, remaining
-scores, current turn, bust, and winner replace `--players`, `--game`, and `--no-double-out`.
+`--resume` loads that file on startup when it exists and is valid. The saved game replaces
+`--players`, `--game`, and `--no-double-out`. An X01 save restores remaining scores, bust, and
+winner. A cricket save restores marks, points, and winner. Older save files without a mode field
+still load as X01.
 If the file is missing, a new game starts. If the file exists but cannot be read, the app logs a
 warning and starts a new game. `--resume` without `--game-state-file` does nothing.
-Cricket games are not written to the save file, so `--resume` restores an X01 game only.
 
 ## Record and replay
 Record a session's raw frames (the detector's exact input) and tune offline instead of throwing darts all evening:

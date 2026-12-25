@@ -1,5 +1,7 @@
 """Round-trip and edge-case tests for JSON game-state persistence."""
 
+import json
+
 import numpy as np
 import pytest
 
@@ -7,7 +9,7 @@ from dart_scorer.calibration import Calibrator
 from dart_scorer.config import DetectorConfig, parse_args
 from dart_scorer.controller import Controller, ThrowLogger
 from dart_scorer.detector import DartDetector
-from dart_scorer.game import GameState
+from dart_scorer.game import CricketGameState, GameState
 from dart_scorer.persistence import (
     game_state_from_dict,
     game_state_to_dict,
@@ -92,6 +94,65 @@ def test_controller_persists_on_score_undo_and_next_turn(ctl, tmp_path):
     ctl.score((0, 0), flat(0, 103))
     ctl.handle_key(ord("n"), FRAME)
     assert load_game_state(str(path)).player.name == "B"
+
+
+def test_x01_file_without_mode_still_loads(tmp_path):
+    path = tmp_path / "legacy.json"
+    g = GameState.new(["A"], 501)
+    g.add_dart(p("T20"))
+    data = game_state_to_dict(g)
+    data.pop("mode")
+    path.write_text(json.dumps(data))
+    loaded = load_game_state(str(path))
+    assert isinstance(loaded, GameState)
+    assert loaded.player.remaining == 441
+
+
+def test_cricket_round_trip_preserves_marks_and_turn_start():
+    g = CricketGameState.new(["Alice", "Bob"])
+    g.add_dart(p("T20"))
+    g.add_dart(p("S19"))
+    restored = game_state_from_dict(game_state_to_dict(g))
+    assert isinstance(restored, CricketGameState)
+    assert restored.player.name == "Alice"
+    assert restored.player.marks[20] == 3
+    assert restored.player.marks[19] == 1
+    assert restored.player.points == 0
+    assert [s.label for s in restored.turn_darts] == ["T20", "S19"]
+    assert restored.turn_start[0][0][20] == 0
+    restored.undo()
+    assert restored.player.marks[19] == 0
+    assert restored.player.marks[20] == 3
+
+
+def test_cricket_winner_and_controller_persist(tmp_path):
+    path = tmp_path / "cricket.json"
+    cal = Calibrator(str(tmp_path / "c.json"))
+    det = DartDetector(DetectorConfig(shadow_v_only=False))
+    det.capture_baseline(FRAME)
+    log = ThrowLogger(str(tmp_path / "throws.csv"))
+    ctl = Controller(CricketGameState.new(["A", "B"]), det, cal, log, game_state_file=str(path))
+
+    ctl.score((0, 0), flat(0, 103))
+    loaded = load_game_state(str(path))
+    assert isinstance(loaded, CricketGameState)
+    assert loaded.player.marks[20] == 3
+
+    ctl.undo(FRAME)
+    loaded = load_game_state(str(path))
+    assert isinstance(loaded, CricketGameState)
+    assert loaded.player.marks[20] == 0
+
+    won = CricketGameState.new(["Champ"])
+    for key in won.player.marks:
+        won.player.marks[key] = 3
+    won._snapshot_turn_start()
+    won.add_dart(p("S20"))
+    assert won.winner == "Champ"
+    save_game_state(str(path), won)
+    loaded_win = load_game_state(str(path))
+    assert isinstance(loaded_win, CricketGameState)
+    assert loaded_win.winner == "Champ"
 
 
 def test_parse_args_game_state_and_resume():
