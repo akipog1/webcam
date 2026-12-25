@@ -17,7 +17,7 @@ import numpy as np
 
 from .calibration import Calibrator
 from .detector import DartDetector, Detection, State
-from .game import GameState
+from .game import CricketGameState, GameState
 from .persistence import save_game_state
 from .scorer import Score, parse_score, score_point
 
@@ -131,7 +131,7 @@ class ThrowLogger:
 class Controller:
     def __init__(
         self,
-        game: GameState,
+        game: GameState | CricketGameState,
         det: DartDetector,
         cal: Calibrator,
         logger: ThrowLogger,
@@ -147,7 +147,8 @@ class Controller:
         self.marks: list[tuple[Optional[tuple[float, float]], Score]] = []
 
     def _persist_game(self) -> None:
-        save_game_state(self.game_state_file, self.game)
+        if isinstance(self.game, GameState):
+            save_game_state(self.game_state_file, self.game)
 
     # ---------- scoring ----------
     def _accept(self, s: Score) -> bool:
@@ -157,7 +158,10 @@ class Controller:
         if len(self.game.turn_darts) == before:
             self.message = f"Ignored {s.label}: {r.message}"
             return False
-        self.message = f"{s.label} ({s.points})  {r.message}"
+        if isinstance(self.game, CricketGameState):
+            self.message = f"{s.label}  {r.message}" if r.message else f"{s.label}"
+        else:
+            self.message = f"{s.label} ({s.points})  {r.message}"
         self._persist_game()
         return True
 
