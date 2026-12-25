@@ -2,6 +2,45 @@
 
 Real-time steel-tip dart scoring with one webcam, OpenCV and numpy.
 
+## Quick start
+
+Follow these steps in order if you are not sure where to begin.
+
+**1. Install** (editable install plus test tools; Python 3.10+):
+
+```bash
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+python -m pip install -e ".[test,dev]"
+```
+
+**2. Verify** the install against the bundled clip (expect **6/6**):
+
+```bash
+python -m pytest
+python -m dart_scorer.replay dart_test_clip/test_clip.mp4 \
+  --expect dart_test_clip/expected.txt --calibration dart_test_clip/calibration.json
+```
+
+When the `darts_testvideo_9_1/` regression folder is in your checkout (calibration + expected scores for the high-res sample clip), CI also runs `tests/test_darts_testvideo.py`; run it locally with `python -m pytest tests/test_darts_testvideo.py`.
+
+**3. Live camera** — calibrate once on first run, then play:
+
+```bash
+python -m dart_scorer --camera 0 --width 1280 --height 720 --players Alice Bob --game 501
+```
+
+**4. Record and tune offline** — capture frames, then sweep detector flags against known scores:
+
+```bash
+python -m dart_scorer --record session.mp4
+echo "T20 D16 S5 50 25 0" > expected.txt
+python -m dart_scorer.replay session.mp4 --expect expected.txt --calibration calibration.json
+```
+
+See [Record and replay](#record-and-replay) for `--min-accuracy`, `--proof-sheet`, and `--resize` on high-resolution footage.
+
+**5. Two cameras** — optional fusion for better tip depth; setup and replay flags are in [Two cameras (added in v2.3)](#two-cameras-added-in-v23).
+
 ## Setup
 For development, install the project and its test/lint tools in editable mode:
 ```bash
