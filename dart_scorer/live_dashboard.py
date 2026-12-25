@@ -16,6 +16,7 @@ import numpy as np
 
 from . import board
 from .detector import DartDetector, Detection
+from .game import CricketGameState
 from .scorer import score_point
 
 
@@ -237,7 +238,12 @@ class LiveDashboard:
         if self._last_board is not None:
             _text(panel, f"Board XY: {self._last_board[0]:.1f}, {self._last_board[1]:.1f}", (12, y))
             y += 24
-        _text(panel, f"Game: {game.player.name} | remaining {game.player.remaining}", (12, y))
+        p = game.player
+        if isinstance(game, CricketGameState):
+            game_line = f"Cricket: {p.name} | {p.points} pts"
+        else:
+            game_line = f"Game: {p.name} | remaining {p.remaining}"
+        _text(panel, game_line, (12, y))
         y += 25
         _text(
             panel,

@@ -322,9 +322,7 @@ def sanity_check(
     anchors = cv2.perspectiveTransform(_CANVAS_ANCHORS.reshape(-1, 1, 2), H_ci).reshape(4, 2)
     if not _outer_quad_ok(anchors):
         return "outer-double quad is not convex or ordered"
-    bull_cam = cv2.perspectiveTransform(
-        np.array([[board.CENTER]], np.float32), H_ci
-    ).reshape(2)
+    bull_cam = cv2.perspectiveTransform(np.array([[board.CENTER]], np.float32), H_ci).reshape(2)
     rad = float(np.linalg.norm(anchors - bull_cam, axis=1).mean())
     if rad < 8.0:
         return "outer-double quad collapsed"
@@ -337,11 +335,7 @@ def sanity_check(
         if drift > SANITY_MAX_BULL_FRAC * rad:
             return f"bull reprojection drift {drift:.1f}px exceeds budget"
 
-    gray = (
-        cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        if frame.ndim == 3
-        else frame
-    )
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
     gray = cv2.GaussianBlur(gray, (5, 5), 0)
     ch = _Chamfer(gray)
     anchor_mean = _chamfer_mean_at_canvas(ch, H_ci, _CANVAS_ANCHORS, 30.0)

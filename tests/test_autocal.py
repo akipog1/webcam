@@ -19,9 +19,10 @@ def test_detect_board_passes_on_synthetic_board(synth_frame):
     res = autocal.detect_board(synth_frame)
     assert res is not None
     assert res.confidence >= AUTO_MIN_CONFIDENCE
-    assert autocal.sanity_check(
-        synth_frame, res.H, bull_img=None, mean_edge_px=res.mean_edge_px
-    ) is None
+    assert (
+        autocal.sanity_check(synth_frame, res.H, bull_img=None, mean_edge_px=res.mean_edge_px)
+        is None
+    )
 
 
 def test_outer_quad_rejects_bowtie():
@@ -60,9 +61,7 @@ def test_sanity_rejects_high_anchor_edge_distance(synth_frame, monkeypatch):
         return 999.0
 
     monkeypatch.setattr(autocal, "_chamfer_mean_at_canvas", huge)
-    reason = autocal.sanity_check(
-        synth_frame, res.H, bull_img=None, mean_edge_px=res.mean_edge_px
-    )
+    reason = autocal.sanity_check(synth_frame, res.H, bull_img=None, mean_edge_px=res.mean_edge_px)
     assert reason is not None
     assert "wire anchors" in reason
 

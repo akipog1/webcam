@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass, field, fields
+from typing import Union
+
+from .game import GameMode
 
 
 @dataclass
@@ -47,7 +50,7 @@ class AppConfig:
     height: int = 720
     calibration_file: str = "calibration.json"
     log_file: str = "throws.csv"
-    game: int = 501
+    game: GameMode = 501
     double_out: bool = True
     players: list[str] = field(default_factory=lambda: ["Player 1", "Player 2"])
     debug: bool = False
@@ -67,6 +70,8 @@ class AppConfig:
     min_cross_angle: float = 20.0  # degrees; below this the two dart lines count as parallel
     max_reconnect_attempts: int = 10
     reconnect_delay: float = 0.5
+    game_state_file: str = ""  # when set, persist in-progress game to this JSON path
+    resume: bool = False  # load game_state_file on startup if it exists
     detector: DetectorConfig = field(default_factory=DetectorConfig)
 
     @property
@@ -86,6 +91,21 @@ def parse_bool(value: str | bool) -> bool:
     raise argparse.ArgumentTypeError(f"invalid boolean value: {value!r}")
 
 
+def parse_game(value: str) -> GameMode:
+    normalized = value.strip().lower()
+    if normalized == "cricket":
+        return "cricket"
+    try:
+        score = int(value)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(
+            f"invalid game {value!r}: expected 301, 501, 701, or cricket"
+        ) from e
+    if score not in (301, 501, 701):
+        raise argparse.ArgumentTypeError(f"invalid x01 game {score}; expected 301, 501, or 701")
+    return score
+
+
 def parse_args(argv: list[str] | None = None) -> AppConfig:
     """Build an AppConfig from command-line arguments."""
     p = argparse.ArgumentParser(description="Webcam dart scorer")
@@ -94,7 +114,7 @@ def parse_args(argv: list[str] | None = None) -> AppConfig:
     p.add_argument("--height", type=int, default=720)
     p.add_argument("--calibration-file", default="calibration.json")
     p.add_argument("--log-file", default="throws.csv")
-    p.add_argument("--game", type=int, choices=(301, 501, 701), default=501)
+    p.add_argument("--game", type=parse_game, default=501)
     p.add_argument("--no-double-out", action="store_true")
     p.add_argument("--players", nargs="+", default=["Player 1", "Player 2"])
     p.add_argument("--debug", action="store_true")
@@ -113,6 +133,16 @@ def parse_args(argv: list[str] | None = None) -> AppConfig:
     p.add_argument("--camera-side2", choices=("bottom", "top", "left", "right"), default="bottom")
     p.add_argument("--fuse-window", type=int, default=45)
     p.add_argument("--min-cross-angle", type=float, default=20.0)
+    p.add_argument(
+        "--game-state-file",
+        default="",
+        help="JSON file to save/load in-progress game state (off when empty)",
+    )
+    p.add_argument(
+        "--resume",
+        action="store_true",
+        help="load --game-state-file on startup when it exists",
+    )
     for f in fields(DetectorConfig):
         choices = None
         if f.name == "tip_method":
@@ -150,5 +180,7 @@ def parse_args(argv: list[str] | None = None) -> AppConfig:
         camera_side2=a.camera_side2,
         fuse_window=a.fuse_window,
         min_cross_angle=a.min_cross_angle,
+        game_state_file=a.game_state_file,
+        resume=a.resume,
         detector=det,
     )

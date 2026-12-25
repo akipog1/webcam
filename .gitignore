@@ -18,3 +18,9 @@ session*.mp4
 session*.avi
 *_cam2.mp4
 *_cam2.avi
+# Runtime outputs and duplicate sample clip at repo root (canonical copy: dart_test_clip/)
+throws.csv
+diagnostics_*.mp4
+diagnostics_frames.csv
+/test_clip.mp4
+calibration.json

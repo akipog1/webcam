@@ -1,7 +1,11 @@
 These files are the bundled test clip in the repo's dart_test_clip folder
 (test_clip.mp4, expected.txt, calibration.json). Run the commands below
 from the repository root (the folder containing README.md), adjusting the
-paths if you copied the clip elsewhere:
+paths if you copied the clip elsewhere.
+
+Live camera sessions write calibration.json in your working directory when you
+finish the click-to-calibrate flow (or use --recalibrate). That file is separate
+from dart_test_clip/calibration.json, which is only for the bundled sample clip.
 
 1) Headless accuracy check (expects 6/6):
    python -m dart_scorer.replay dart_test_clip/test_clip.mp4 --expect dart_test_clip/expected.txt --calibration dart_test_clip/calibration.json

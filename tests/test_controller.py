@@ -224,6 +224,7 @@ def test_parse_args_defaults_and_overrides():
         ]
     )
     assert (cfg.game, cfg.double_out, cfg.players) == (301, False, ["X", "Y", "Z"])
+    assert parse_args(["--game", "cricket"]).game == "cricket"
     assert cfg.detector.diff_threshold == 40 and cfg.detector.shadow_v_only is False
     assert cfg.detector.tip_method == "lowest" and cfg.detector.camera_side == "left"
     assert cfg.video == "a.mp4" and cfg.record == "b.avi"
