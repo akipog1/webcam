@@ -65,8 +65,10 @@ shipped with the repo. For the bundled sample clip, use
 
 To run tests and lint checks in the development environment, use `python -m pytest`,
 `python -m ruff check .`, and `python -m ruff format --check .`. Python 3.10+ is required.
-Useful flags: `--debug`, `--recalibrate`, `--no-double-out`, `--game 301`,
+Useful flags: `--debug`, `--recalibrate`, `--no-double-out`, `--game 301`, `--game cricket`,
+`--game-state-file`, `--resume`,
 plus every detector setting, e.g. `--diff-threshold 25 --settle-frames 20 --tip-method lowest --camera-side left`.
+Cricket and saved games are described in [Games and resume](#games-and-resume).
 
 ## Calibration
 Runs automatically on first start (or `--recalibrate`, or key `c`). Click in order:
@@ -123,6 +125,35 @@ appends a `key_override`/`click_override` row superseding it. The log is append-
 it with those two rules (`dart_scorer.controller.effective_throws`) gives the throws that count,
 matching the final score. Typed `e` scores accept `B` for bull and `M` for miss; a mistyped
 entry stays in the edit box so it can be corrected with backspace instead of retyped.
+
+## Games and resume
+`--game` selects the rules. The default is `501`. `301` and `701` use the same X01 rules.
+`--no-double-out` applies only to X01.
+
+```bash
+python -m dart_scorer --camera 0 --players Alice Bob --game cricket
+```
+
+Cricket is standard American cricket. The targets are 20, 19, 18, 17, 16, 15, and bull.
+A single, double, or treble adds 1, 2, or 3 marks. The outer bull adds 1 mark and the inner bull
+adds 2. Three marks close a target. Further hits score that target's value only while at least one
+opponent has not closed it. A player wins by closing every target and having strictly more points
+than every opponent. A tie does not win. With one player, closing every target wins.
+Hits outside those targets score nothing.
+
+X01 games can be saved and continued later. Saving is off until you pass a file:
+
+```bash
+python -m dart_scorer --camera 0 --players Alice Bob --game 501 --game-state-file game.json
+python -m dart_scorer --camera 0 --game-state-file game.json --resume
+```
+
+The file is rewritten after each accepted dart, undo, score override, and next turn.
+`--resume` loads that file on startup when it exists and is valid. The saved players, remaining
+scores, current turn, bust, and winner replace `--players`, `--game`, and `--no-double-out`.
+If the file is missing, a new game starts. If the file exists but cannot be read, the app logs a
+warning and starts a new game. `--resume` without `--game-state-file` does nothing.
+Cricket games are not written to the save file, so `--resume` restores an X01 game only.
 
 ## Record and replay
 Record a session's raw frames (the detector's exact input) and tune offline instead of throwing darts all evening:
