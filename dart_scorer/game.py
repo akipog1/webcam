@@ -224,9 +224,7 @@ class CricketGameState:
         return len(self.turn_darts) >= 3 or self.winner is not None
 
     def _snapshot_turn_start(self) -> None:
-        self.turn_start = [
-            (copy.deepcopy(p.marks), p.points) for p in self.players
-        ]
+        self.turn_start = [(copy.deepcopy(p.marks), p.points) for p in self.players]
 
     def _opponents(self, player: CricketPlayer) -> list[CricketPlayer]:
         return [p for p in self.players if p is not player]

@@ -419,9 +419,7 @@ class App:
 def _hud_player_line(game: GameState | CricketGameState, player) -> str:
     if isinstance(game, CricketGameState):
         m = player.marks
-        marks = " ".join(
-            f"{k}:{m[k]}" if k != "bull" else f"B:{m[k]}" for k in ALL_CRICKET_KEYS
-        )
+        marks = " ".join(f"{k}:{m[k]}" if k != "bull" else f"B:{m[k]}" for k in ALL_CRICKET_KEYS)
         return f"Cricket {player.name}: {player.points} pts  avg {player.three_dart_average:.1f}  [{marks}]"
     return f"{player.name}: {player.remaining}   avg {player.three_dart_average:.1f}"
 
