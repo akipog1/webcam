@@ -57,6 +57,11 @@ Then launch the scorer:
 ```bash
 python -m dart_scorer --camera 0 --width 1280 --height 720 --players Alice Bob --game 501
 ```
+On first run (or with `--recalibrate`), calibration is saved to **`calibration.json` in the
+current directory** and reused on the next launch. That file is local to your machine — it is not
+shipped with the repo. For the bundled sample clip, use
+`dart_test_clip/calibration.json` (see [Verification](#verification)).
+
 To run tests and lint checks in the development environment, use `python -m pytest`,
 `python -m ruff check .`, and `python -m ruff format --check .`. Python 3.10+ is required.
 Useful flags: `--debug`, `--recalibrate`, `--no-double-out`, `--game 301`,
@@ -69,7 +74,19 @@ Runs automatically on first start (or `--recalibrate`, or key `c`). Click in ord
 Click the point where the **outer double wire crosses the middle of that number's segment**.
 After 4 points the ideal board is drawn over the live video; check that the rings sit on the wires,
 then press **Enter**. With 5 points RANSAC ignores one bad click. `u` undo, `r` reset, `q` quit.
-The result is saved to `calibration.json` and reused next time.
+The result is saved to `calibration.json` in your working directory and reused next time (not the
+repo's sample under `dart_test_clip/`).
+
+## Verification
+Confirm the install and the bundled regression clip in one pass:
+```bash
+python -m pytest
+python -m dart_scorer.replay dart_test_clip/test_clip.mp4 \
+    --expect dart_test_clip/expected.txt \
+    --calibration dart_test_clip/calibration.json
+```
+The replay command should report **6/6** accuracy. See also [`HOW_TO_USE.txt`](HOW_TO_USE.txt) for
+diagnostics and UI replay on the same clip.
 
 ## Controls (main window)
 Keys are case-insensitive. If a camera is lost mid-game, a prompt offers `r` to retry
@@ -99,12 +116,15 @@ Record a session's raw frames (the detector's exact input) and tune offline inst
 python -m dart_scorer --record session.mp4          # .avi also works (MJPG)
 python -m dart_scorer --video session.mp4           # replay in the full UI; calibration loops the clip
 ```
-Headless accuracy check against the scores you really threw (start the clip with an empty board):
+Headless accuracy check against the scores you really threw (start the clip with an empty board).
+Use a calibration JSON whose `frame` size matches the clip (or the size after `--resize`), e.g. one
+you saved from a live run or from replay UI calibration:
 ```bash
 echo "T20 D16 S5 50 25 0" > expected.txt             # throw order; # comments allowed
-python -m dart_scorer.replay session.mp4 --expect expected.txt --calibration calibration.json \
-    --diff-threshold 25 --settle-frames 20
+python -m dart_scorer.replay session.mp4 --expect expected.txt \
+    --calibration calibration.json --diff-threshold 25 --settle-frames 20
 ```
+For the repo sample only, pass `--calibration dart_test_clip/calibration.json` instead.
 Prints a per-dart table (`ok / WRONG / MISS / EXTRA`) and the accuracy; exit code 1 below `--min-accuracy`
 (default 1.0). The calibration must have been made at the clip's resolution. Detector flags are the same as the live app,
 so you can sweep settings against the same clip. Add `--proof-sheet proof.png` to also write a visual
