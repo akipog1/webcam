@@ -12,7 +12,8 @@ dist/
 Thumbs.db
 *.log
 # Generated at runtime (not shipped): second-camera calibration and
-# session recordings. The tracked sample clips/calibration stay tracked.
+# session recordings. Tracked sample calibrations live in dart_test_clip/
+# and darts_testvideo_9_1/.
 calibration2.json
 session*.mp4
 session*.avi
@@ -23,4 +24,4 @@ throws.csv
 diagnostics_*.mp4
 diagnostics_frames.csv
 /test_clip.mp4
-calibration.json
+/calibration.json

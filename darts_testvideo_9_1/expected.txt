@@ -1,0 +1,2 @@
+# throw order for Darts_Testvideo_9_1.mp4 (three darts; player retrieves after frame 227)
+S15 S1 D16
