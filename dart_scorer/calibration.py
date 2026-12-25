@@ -203,7 +203,8 @@ class Calibrator:
         min_confidence: float = AUTO_MIN_CONFIDENCE,
     ) -> Optional[float]:
         """Detect the board in ``frame`` and set the homography. Returns the detection
-        confidence (0..1) if it reached ``min_confidence``, otherwise None (state unchanged)."""
+        confidence (0..1) if it reached ``min_confidence`` and passed post-fit sanity
+        checks (bull, outer-double quad, wire anchors), otherwise None (state unchanged)."""
         res = autocal.detect_board(frame, bull=bull)
         if res is None or res.confidence < min_confidence:
             log.info(
