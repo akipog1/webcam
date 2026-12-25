@@ -147,8 +147,7 @@ class Controller:
         self.marks: list[tuple[Optional[tuple[float, float]], Score]] = []
 
     def _persist_game(self) -> None:
-        if isinstance(self.game, GameState):
-            save_game_state(self.game_state_file, self.game)
+        save_game_state(self.game_state_file, self.game)
 
     # ---------- scoring ----------
     def _accept(self, s: Score) -> bool:
