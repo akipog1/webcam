@@ -58,12 +58,14 @@ def calibration_targets() -> dict[str, tuple[float, float]]:
     """Named canvas targets the user can click during calibration.
 
     Default set: bull centre plus the outer double wire at the middle of the
-    20, 6, 3 and 11 sectors (top, right, bottom, left).
+    20, 6, 3 and 11 sectors. Those sectors sit at the top, right, bottom and
+    left of a normally hung board; click the physical sectors if the board
+    is rotated.
     """
     return {
         "bull": CENTER,
-        "D20 outer wire (top)": polar_to_canvas(DOUBLE_OUTER_PX, 0),
-        "D6 outer wire (right)": polar_to_canvas(DOUBLE_OUTER_PX, 90),
-        "D3 outer wire (bottom)": polar_to_canvas(DOUBLE_OUTER_PX, 180),
-        "D11 outer wire (left)": polar_to_canvas(DOUBLE_OUTER_PX, 270),
+        "D20 outer wire": polar_to_canvas(DOUBLE_OUTER_PX, 0),
+        "D6 outer wire": polar_to_canvas(DOUBLE_OUTER_PX, 90),
+        "D3 outer wire": polar_to_canvas(DOUBLE_OUTER_PX, 180),
+        "D11 outer wire": polar_to_canvas(DOUBLE_OUTER_PX, 270),
     }

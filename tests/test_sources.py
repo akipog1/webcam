@@ -26,10 +26,15 @@ class FakeCapture:
         self.released = False
         self.created.append(self)
 
-    def set(self, *args):
+    def set(self, prop, value):
+        self.props = getattr(self, "props", {})
+        self.props[prop] = value
         return True
 
     def get(self, prop):
+        props = getattr(self, "props", {})
+        if prop in props:
+            return props[prop]
         return 30.0
 
     def isOpened(self):
@@ -62,6 +67,50 @@ def test_open_returns_false_when_no_frame_delivered(fake_cv2):
     assert cam.is_open() is False
     assert cam.cap is None
     assert fake_cv2.created[0].released
+
+
+def test_lock_exposure_sets_manual_mode_and_value(fake_cv2):
+    fake_cv2.scripts = [[(True, FRAME)]]
+    cam = sources.Camera(cfg(lock_exposure=True, exposure=12.0, gain=3.0))
+    props = fake_cv2.created[0].props
+    assert props[sources.cv2.CAP_PROP_AUTO_EXPOSURE] == 0.25
+    assert props[sources.cv2.CAP_PROP_EXPOSURE] == 12.0
+    assert props[sources.cv2.CAP_PROP_GAIN] == 3.0
+    assert cam.is_open()
+
+
+def test_lock_exposure_falls_back_when_manual_mode_is_rejected(fake_cv2, monkeypatch):
+    def set_prop(self, prop, value):
+        self.props = getattr(self, "props", {})
+        if prop == sources.cv2.CAP_PROP_AUTO_EXPOSURE and value == 0.25:
+            return False
+        self.props[prop] = value
+        return True
+
+    monkeypatch.setattr(fake_cv2, "set", set_prop)
+    fake_cv2.scripts = [[(True, FRAME)]]
+    sources.Camera(cfg(lock_exposure=True))
+    assert fake_cv2.created[0].props[sources.cv2.CAP_PROP_AUTO_EXPOSURE] == 0
+
+
+def test_reconnect_reapplies_exposure_lock(fake_cv2):
+    fake_cv2.scripts = [[(True, FRAME), (False, None)], [(True, FRAME)]]
+    cam = sources.Camera(cfg(lock_exposure=True, exposure=8.0, gain=2.0))
+    assert cam.read() is not None
+    assert cam.read() is not None
+    assert len(fake_cv2.created) == 2
+    props = fake_cv2.created[1].props
+    assert props[sources.cv2.CAP_PROP_AUTO_EXPOSURE] == 0.25
+    assert props[sources.cv2.CAP_PROP_EXPOSURE] == 8.0
+    assert props[sources.cv2.CAP_PROP_GAIN] == 2.0
+
+
+def test_gain_alone_does_not_force_manual_exposure(fake_cv2):
+    fake_cv2.scripts = [[(True, FRAME)]]
+    sources.Camera(cfg(gain=4.0))
+    props = fake_cv2.created[0].props
+    assert sources.cv2.CAP_PROP_AUTO_EXPOSURE not in props
+    assert props[sources.cv2.CAP_PROP_GAIN] == 4.0
 
 
 def test_open_prefetches_first_frame(fake_cv2):

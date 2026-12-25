@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass, field, fields
-from typing import Union
+from typing import Optional, Union
 
 from .game import GameMode
 
@@ -72,6 +72,9 @@ class AppConfig:
     reconnect_delay: float = 0.5
     game_state_file: str = ""  # when set, persist in-progress game to this JSON path
     resume: bool = False  # load game_state_file on startup if it exists
+    lock_exposure: bool = False  # ask a live camera to turn auto-exposure off
+    exposure: Optional[float] = None  # camera exposure value; implies a lock attempt
+    gain: Optional[float] = None  # camera gain; applied only when set
     detector: DetectorConfig = field(default_factory=DetectorConfig)
 
     @property
@@ -143,6 +146,20 @@ def parse_args(argv: list[str] | None = None) -> AppConfig:
         action="store_true",
         help="load --game-state-file on startup when it exists",
     )
+    p.add_argument(
+        "--lock-exposure",
+        action="store_true",
+        help="ask a live camera to turn auto-exposure off",
+    )
+    p.add_argument(
+        "--exposure",
+        type=float,
+        default=None,
+        help="camera exposure value; also turns auto-exposure off",
+    )
+    p.add_argument(
+        "--gain", type=float, default=None, help="camera gain, when the camera supports it"
+    )
     for f in fields(DetectorConfig):
         choices = None
         if f.name == "tip_method":
@@ -182,5 +199,8 @@ def parse_args(argv: list[str] | None = None) -> AppConfig:
         min_cross_angle=a.min_cross_angle,
         game_state_file=a.game_state_file,
         resume=a.resume,
+        lock_exposure=a.lock_exposure or a.exposure is not None,
+        exposure=a.exposure,
+        gain=a.gain,
         detector=det,
     )

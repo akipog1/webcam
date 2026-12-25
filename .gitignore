@@ -23,5 +23,6 @@ session*.avi
 throws.csv
 diagnostics_*.mp4
 diagnostics_frames.csv
+game.json
 /test_clip.mp4
 /calibration.json

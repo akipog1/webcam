@@ -4,6 +4,12 @@ High-resolution real footage used as the second accuracy anchor (alongside
 `dart_test_clip/`). The clip itself stays at the repo root:
 [`Darts_Testvideo_9_1.mp4`](../Darts_Testvideo_9_1.mp4).
 
+[`Darts_Testvideo_9.mp4`](../Darts_Testvideo_9.mp4) is the longer source session
+(1057 frames). It continues past this first turn: the player walks to the board
+and pulls darts, and later throws are mixed with that motion. This `_9_1` cut is
+the scored fixture because the empty board, the three landings, and the scores
+`S15` `S1` `D16` are unambiguous. The long clip has no `expected.txt`.
+
 | Property | Value |
 |---|---|
 | Native size | 1920×1080 |

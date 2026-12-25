@@ -8,8 +8,12 @@ Method (no learned models, only OpenCV/numpy):
      intersect is the bull. Or pass ``bull=(x, y)`` if the user clicked it.
   2. Pose search around that centre: board size, tilt and rotation. For each
      rotation the 20 single-segment wedges should alternate black/cream; peaks
-     repeat every 36 degrees, so the one that puts the 20 closest to image-up
-     wins (the same "20 at the top" assumption the manual calibration uses).
+     repeat every 36 degrees. Double-ring colours (red on the even sectors,
+     including 20) reject the opposite 18-degree phase. Sector 20 is then the
+     peak whose 20 lies closest to image-up, so a board may hang a little off
+     vertical. Wedge brightness and ring colour both repeat every 36 degrees,
+     so a board whose 20 is far from the top of the image still needs the
+     manual clicks, with the first outer click on the physical 20.
   3. Refinement: the ideal wire layout (20 spokes + 6 rings) is fitted to the
      image's edges by chamfer matching, moving the four outer-wire anchor
      points (a full 8-parameter homography) with a coarse-to-fine pattern search.
@@ -32,8 +36,11 @@ from . import board
 
 WORK_WIDTH = 640  # detection runs on a downscaled copy
 R_OUT_MM = 225.0  # outer edge of the black number ring (approx.)
-MAX_UP_DEVIATION_DEG = 22.0  # how far the 20 may be rotated away from image-up
+MAX_UP_DEVIATION_DEG = 22.0  # how far the 20 may sit from image-up
 ORIENT_STEP_DEG = 3
+# Double-ring colour must beat the next candidate by this margin before it
+# overrides the alternation / image-up choice.
+COLOR_ORIENT_MARGIN = 0.15
 SCALE_TRIALS = (0.92, 0.96, 1.0, 1.04, 1.08)
 SEARCH_STEPS = (10.0, 5.0, 2.5, 1.2, 0.6, 0.3)  # percent of the board radius
 
@@ -160,6 +167,36 @@ def _wedge_points() -> np.ndarray:
 
 _WEDGES = _wedge_points()
 _ALT = np.array([1.0 if i % 2 else -1.0 for i in range(20)])
+
+
+def _double_points() -> np.ndarray:
+    mid = 0.5 * (board.DOUBLE_INNER_PX + board.DOUBLE_OUTER_PX)
+    pts = [board.polar_to_canvas(mid, i * 18.0) for i in range(20)]
+    return np.array(pts, np.float32).reshape(-1, 1, 2)
+
+
+_DOUBLES = _double_points()
+
+
+def _double_color_score(bgr: np.ndarray, H_ci: np.ndarray) -> float:
+    """How well double-ring colours match red on even sectors and green on odd ones.
+
+    Returns a value near 0 when the rings are not distinctly red/green, so a
+    grey or uniformly red synthetic board does not override the orientation.
+    """
+    q = cv2.perspectiveTransform(_DOUBLES, H_ci).reshape(-1, 2)
+    xs = np.clip(q[:, 0].round().astype(int), 0, bgr.shape[1] - 1)
+    ys = np.clip(q[:, 1].round().astype(int), 0, bgr.shape[0] - 1)
+    pix = bgr[ys, xs].astype(np.float64)
+    red = pix[:, 2] - 0.5 * (pix[:, 1] + pix[:, 0])
+    green = pix[:, 1] - 0.5 * (pix[:, 2] + pix[:, 0])
+    # Even sectors, including 20, have red doubles on a standard board.
+    expect = np.array([1.0 if i % 2 == 0 else -1.0 for i in range(20)])
+    chroma = red - green
+    denom = float(np.abs(chroma).mean()) + 1e-6
+    if denom < 8.0:
+        return 0.0
+    return float((chroma * expect).sum() / (denom * 20.0))
 
 
 def _alternation_score(gray: np.ndarray, H_ci: np.ndarray) -> float:
@@ -354,23 +391,47 @@ POLISH_STEPS = (1.5, 0.8, 0.4, 0.2)  # percent of the board radius, at full reso
 POLISH_DRIFT = 0.06
 
 
-def _fit_around(ch: _Chamfer, gray: np.ndarray, center) -> Optional[tuple[float, np.ndarray]]:
+def _choose_phi(
+    gray: np.ndarray, color: Optional[np.ndarray], center, semi: float, ratio: float, ang: float
+) -> float:
+    """Pick the board rotation.
+
+    Alternation peaks every 36 degrees. Colour separates the two 18-degree
+    phases when the rings are distinctly red and green. Among the remaining
+    peaks, sector 20 is the one nearest image-up, matching manual calibration.
+    """
+    scored = []
+    for p in range(0, 360, ORIENT_STEP_DEG):
+        H = _init_H(center, semi, ratio, ang, float(p))
+        scored.append((float(p), _alternation_score(gray, H), H))
+    best_alt = max(s[1] for s in scored)
+    peaks = [s for s in scored if s[1] >= best_alt - 0.05] or scored
+    near = [s for s in peaks if abs(_up_deviation_deg(s[2])) <= MAX_UP_DEVIATION_DEG]
+    pool = near or peaks
+    if color is not None:
+        by_color = sorted(
+            ((_double_color_score(color, H), phi, alt) for phi, alt, H in pool),
+            reverse=True,
+        )
+        if by_color[0][0] >= COLOR_ORIENT_MARGIN and (
+            len(by_color) == 1 or by_color[0][0] >= by_color[1][0] + COLOR_ORIENT_MARGIN
+        ):
+            return by_color[0][1]
+    if near:
+        return max(near, key=lambda s: s[1])[0]
+    return min(peaks, key=lambda s: abs(_up_deviation_deg(s[2])))[0]
+
+
+def _fit_around(
+    ch: _Chamfer, gray: np.ndarray, center, color: Optional[np.ndarray] = None
+) -> Optional[tuple[float, np.ndarray]]:
     w = gray.shape[1]
     hyps = []
     for ang in ANGLES:
         for ratio in RATIOS:
-            phis = [
-                float(p)
-                for p in range(0, 360, ORIENT_STEP_DEG)
-                if abs(_up_deviation_deg(_init_H(center, 100.0, ratio, ang, float(p))))
-                <= MAX_UP_DEVIATION_DEG
-            ]
             for fr in SEMI_FRACS:
                 semi = fr * w
-                phi = max(
-                    phis,
-                    key=lambda p: _alternation_score(gray, _init_H(center, semi, ratio, ang, p)),
-                )
+                phi = _choose_phi(gray, color, center, semi, ratio, ang)
                 H0 = _init_H(center, semi, ratio, ang, phi)
                 hyps.append((ch.cost(H0, 8.0), H0))
     hyps.sort(key=lambda t: t[0])
@@ -393,6 +454,13 @@ def detect_board(
     Returns None if nothing board-like is found or post-fit sanity checks fail.
     """
     gray, f = _work_image(frame)
+    color = None
+    if frame.ndim == 3:
+        color = (
+            cv2.resize(frame, (gray.shape[1], gray.shape[0]), interpolation=cv2.INTER_AREA)
+            if f < 1.0
+            else frame
+        )
     ch = _Chamfer(gray)
     if bull is not None:
         centers = [(bull[0] * f, bull[1] * f)]
@@ -403,7 +471,7 @@ def detect_board(
 
     hyps: list[tuple[float, np.ndarray, tuple[float, float]]] = []
     for c, c_orig in zip(centers, center_meta):
-        r = _fit_around(ch, gray, c)
+        r = _fit_around(ch, gray, c, color)
         if r is not None:
             hyps.append((r[0], r[1], c_orig))
     hyps.sort(key=lambda t: t[0], reverse=True)

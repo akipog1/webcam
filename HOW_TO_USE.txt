@@ -1,17 +1,39 @@
-These files are the bundled test clip in the repo's dart_test_clip folder
-(test_clip.mp4, expected.txt, calibration.json). Run the commands below
-from the repository root (the folder containing README.md), adjusting the
-paths if you copied the clip elsewhere.
+These commands are run from the repository root (the folder containing README.md).
 
 Live camera sessions write calibration.json in your working directory when you
 finish the click-to-calibrate flow (or use --recalibrate). That file is separate
-from dart_test_clip/calibration.json, which is only for the bundled sample clip.
+from the sample calibrations under dart_test_clip/ and darts_testvideo_9_1/.
 
-1) Headless accuracy check (expects 6/6):
+1) Bundled 720p clip (expects 6/6):
    python -m dart_scorer.replay dart_test_clip/test_clip.mp4 --expect dart_test_clip/expected.txt --calibration dart_test_clip/calibration.json
 
-2) Diagnostics dashboard video + CSV:
+2) Diagnostics dashboard video + CSV for that clip:
    python -m dart_scorer.diagnostics dart_test_clip/test_clip.mp4 --calibration dart_test_clip/calibration.json --baseline-frame 5
 
-3) Full UI replay (the bundled calibration is reused as-is):
+3) Full UI replay of the bundled clip:
    python -m dart_scorer --video dart_test_clip/test_clip.mp4 --calibration-file dart_test_clip/calibration.json
+
+4) High-resolution clip, resized to 1280x720 (expects 3/3):
+   python -m dart_scorer.replay Darts_Testvideo_9_1.mp4 --resize 1280x720 --calibration darts_testvideo_9_1/calibration.json --expect darts_testvideo_9_1/expected.txt --camera-side right
+
+   Darts_Testvideo_9.mp4 is the longer session that clip was cut from. It is not
+   a scored fixture: later frames include the player at the board and darts
+   being pulled. Use Darts_Testvideo_9_1.mp4 for the accuracy check.
+
+5) Live camera, including cricket or a saved game:
+   python -m dart_scorer --camera 0 --width 1280 --height 720 --players Alice Bob --game 501
+   python -m dart_scorer --camera 0 --players Alice Bob --game cricket
+   python -m dart_scorer --camera 0 --game-state-file game.json --resume
+
+6) Hold camera exposure when the camera supports it:
+   python -m dart_scorer --camera 0 --lock-exposure
+   python -m dart_scorer --camera 0 --exposure 12 --gain 3
+
+   --exposure also requests the lock. Many cameras ignore these properties.
+   Video replay cannot change exposure.
+
+Auto-calibration treats the sector nearest the top of the image as 20, so the
+board should hang within about 18 degrees of upright. If the board is rotated
+further, click the physical 20, 6, 3, and 11 during manual calibration.
+Two darts that settle as separate shapes are scored one after the other.
+Darts that touch and form one blob need a manual score.

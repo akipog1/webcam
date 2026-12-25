@@ -7,8 +7,10 @@ States::
     WAIT_REMOVAL -> WAIT_THROW once the board matches the turn-start baseline again.
 
 After each scored dart the *reference* frame is replaced by the current frame,
-so the next diff only contains the newest dart. Large-area changes (a hand or
-body) are ignored and restart settling.
+so the next diff only contains the newest dart. If one settled mask contains
+several separate dart contours, they are queued and returned one per update
+before the reference moves. Large-area changes (a hand or body) are ignored
+and restart settling. Darts that touch and form one blob stay one detection.
 """
 
 from __future__ import annotations
@@ -64,6 +66,10 @@ class DartDetector:
         self.darts_this_turn = 0
         self._settle_count = 0
         self._last_mask: Optional[np.ndarray] = None
+        #: Darts found in one settled mask and not yet returned. The reference
+        #: stays put until this queue is empty, so a second dart that landed
+        #: before the first settled is still visible in the diff.
+        self._pending: list[Detection] = []
         self.last_mask: Optional[np.ndarray] = None
         self.last_detection: Optional[Detection] = None
         #: True once the detector has re-armed itself after the darts of a
@@ -106,6 +112,7 @@ class DartDetector:
         self.turn_baseline_frame = frame.copy()
         self.darts_this_turn = 0
         self._settle_count = 0
+        self._pending.clear()
         self.rearmed_after_removal = False
         self.state = State.WAIT_THROW
         log.info("baseline captured")
@@ -124,6 +131,7 @@ class DartDetector:
         self.darts_this_turn = max(0, self.darts_this_turn - 1)
         self._settle_count = 0
         self._last_mask = None
+        self._pending.clear()
         self.last_detection = None
         self.rearmed_after_removal = False
         if self.state != State.WAIT_BASELINE:
@@ -142,6 +150,7 @@ class DartDetector:
         self.darts_this_turn += 1
         self._settle_count = 0
         self._last_mask = None
+        self._pending.clear()
         self.last_detection = None
         self.rearmed_after_removal = False
         if self.state != State.WAIT_BASELINE:
@@ -185,6 +194,9 @@ class DartDetector:
             return None
         img = self.preprocess(frame)
 
+        if self._pending:
+            return self._emit_pending(frame, img)
+
         if self.state == State.WAIT_REMOVAL:
             m = self.diff_mask(img, self.turn_baseline)
             self.last_mask = m
@@ -227,25 +239,17 @@ class DartDetector:
         if self._settle_count < self.cfg.settle_frames:
             return None
 
-        det = self._find_dart(mask)
+        found = self._find_darts(mask)
         self._settle_count = 0
         self._last_mask = None
-        if det is None:
+        if not found:
             # a stable change that isn't a dart (e.g. lighting); absorb it
             self.reference = img.copy()
             self.reference_frame = frame.copy()
             self.state = State.WAIT_THROW
             return None
-        self.reference = img.copy()  # only the next dart will differ
-        self.reference_frame = frame.copy()
-        self.darts_this_turn += 1
-        self.last_detection = det
-        self.state = (
-            State.WAIT_REMOVAL if self.darts_this_turn >= self.darts_per_turn else State.SCORED
-        )
-        if self.state == State.WAIT_REMOVAL:
-            self._settle_count = 0
-        return det
+        self._pending = found
+        return self._emit_pending(frame, img)
 
     def after_scored(self) -> None:
         """Called by App once the SCORED state has been displayed."""
@@ -253,9 +257,31 @@ class DartDetector:
             self.state = State.WAIT_THROW
 
     # ---------- contour analysis ----------
-    def _find_dart(self, mask: np.ndarray) -> Optional[Detection]:
+    def _emit_pending(self, frame: np.ndarray, img: np.ndarray) -> Optional[Detection]:
+        """Return the next dart from the settled mask, rebasing only after the last one."""
+        if not self._pending:
+            return None
+        if self.darts_this_turn >= self.darts_per_turn:
+            self._pending.clear()
+            return None
+        det = self._pending.pop(0)
+        self.darts_this_turn += 1
+        self.last_detection = det
+        last = not self._pending or self.darts_this_turn >= self.darts_per_turn
+        if last:
+            self._pending.clear()
+            self.reference = img.copy()
+            self.reference_frame = frame.copy()
+        self.state = (
+            State.WAIT_REMOVAL if self.darts_this_turn >= self.darts_per_turn else State.SCORED
+        )
+        if self.state == State.WAIT_REMOVAL:
+            self._settle_count = 0
+        return det
+
+    def _find_darts(self, mask: np.ndarray) -> list[Detection]:
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        best: Optional[tuple[float, np.ndarray]] = None
+        found: list[tuple[float, np.ndarray]] = []
         for c in contours:
             area = cv2.contourArea(c)
             if not self.cfg.min_area <= area <= self.cfg.max_area:
@@ -268,14 +294,18 @@ class DartDetector:
             solidity = area / hull if hull else 0
             if aspect < self.cfg.min_aspect_ratio or solidity < self.cfg.min_solidity:
                 continue
-            if best is None or area > best[0]:
-                best = (area, c)
-        if best is None:
-            return None
-        area, c = best
-        mom = cv2.moments(c)
-        cen = (mom["m10"] / mom["m00"], mom["m01"] / mom["m00"]) if mom["m00"] else tuple(c[0][0])
-        return Detection(estimate_tip(c, self.cfg.tip_method, self.cfg.camera_side), cen, c, area)
+            found.append((area, c))
+        found.sort(key=lambda item: item[0], reverse=True)
+        detections = []
+        for area, c in found:
+            mom = cv2.moments(c)
+            cen = (
+                (mom["m10"] / mom["m00"], mom["m01"] / mom["m00"]) if mom["m00"] else tuple(c[0][0])
+            )
+            detections.append(
+                Detection(estimate_tip(c, self.cfg.tip_method, self.cfg.camera_side), cen, c, area)
+            )
+        return detections
 
 
 def estimate_tip(
