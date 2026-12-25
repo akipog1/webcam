@@ -21,7 +21,8 @@ python -m dart_scorer.replay dart_test_clip/test_clip.mp4 \
   --expect dart_test_clip/expected.txt --calibration dart_test_clip/calibration.json
 ```
 
-When the `darts_testvideo_9_1/` regression folder is in your checkout (calibration + expected scores for the high-res sample clip), CI also runs `tests/test_darts_testvideo.py`; run it locally with `python -m pytest tests/test_darts_testvideo.py`.
+CI also checks the high-res clip: `python -m pytest tests/test_darts_testvideo.py`.
+That replay expects **3/3** (`S15 S1 D16`) with the calibration in `darts_testvideo_9_1/`.
 
 **3. Live camera** — calibrate once on first run, then play:
 
@@ -88,6 +89,19 @@ python -m dart_scorer.replay dart_test_clip/test_clip.mp4 \
 The replay command should report **6/6** accuracy. See also [`HOW_TO_USE.txt`](HOW_TO_USE.txt) for
 diagnostics and UI replay on the same clip.
 
+High-res real footage (`Darts_Testvideo_9_1.mp4`, three throws) is the second check.
+Resize to 720p and use the saved 1280×720 calibration:
+
+```bash
+python -m dart_scorer.replay Darts_Testvideo_9_1.mp4 \
+    --resize 1280x720 \
+    --calibration darts_testvideo_9_1/calibration.json \
+    --expect darts_testvideo_9_1/expected.txt \
+    --camera-side right
+```
+
+That command should report **3/3**. Details are in [`darts_testvideo_9_1/README.md`](darts_testvideo_9_1/README.md).
+
 ## Controls (main window)
 Keys are case-insensitive. If a camera is lost mid-game, a prompt offers `r` to retry
 it (game state is preserved) or `q` to quit.
@@ -124,7 +138,10 @@ echo "T20 D16 S5 50 25 0" > expected.txt             # throw order; # comments a
 python -m dart_scorer.replay session.mp4 --expect expected.txt \
     --calibration calibration.json --diff-threshold 25 --settle-frames 20
 ```
-For the repo sample only, pass `--calibration dart_test_clip/calibration.json` instead.
+For the bundled 720p sample, pass `--calibration dart_test_clip/calibration.json` instead.
+For `Darts_Testvideo_9_1.mp4`, add `--resize 1280x720 --camera-side right` and use
+`--calibration darts_testvideo_9_1/calibration.json` with
+`--expect darts_testvideo_9_1/expected.txt`.
 Prints a per-dart table (`ok / WRONG / MISS / EXTRA`) and the accuracy; exit code 1 below `--min-accuracy`
 (default 1.0). The calibration must have been made at the clip's resolution. Detector flags are the same as the live app,
 so you can sweep settings against the same clip. Add `--proof-sheet proof.png` to also write a visual
@@ -213,7 +230,6 @@ python -m dart_scorer --camera 2 --camera2 3 --players Alice Bob --camera-side2 
 - Tip estimation is a heuristic; a small ML keypoint model (e.g. YOLO-pose trained on dart tips) would be more accurate.
 - Board rotation is assumed to be standard (20 at top); only the homography corrects small rotation.
 - Auto-exposure changes can trigger false detections; lock camera exposure if possible.
-- No persistence of game state between runs; no cricket or other game modes.
 
 
 ## Live diagnostic dashboard (added in v2.4)
