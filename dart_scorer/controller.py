@@ -18,6 +18,7 @@ import numpy as np
 from .calibration import Calibrator
 from .detector import DartDetector, Detection, State
 from .game import GameState
+from .persistence import save_game_state
 from .scorer import Score, parse_score, score_point
 
 log = logging.getLogger("dart_scorer")
@@ -129,15 +130,24 @@ class ThrowLogger:
 
 class Controller:
     def __init__(
-        self, game: GameState, det: DartDetector, cal: Calibrator, logger: ThrowLogger
+        self,
+        game: GameState,
+        det: DartDetector,
+        cal: Calibrator,
+        logger: ThrowLogger,
+        game_state_file: str = "",
     ) -> None:
         self.game, self.det, self.cal, self.logger = game, det, cal, logger
+        self.game_state_file = game_state_file
         #: second detector in two-camera mode; kept in step with ``det`` on b/n/undo
         self.det2: Optional[DartDetector] = None
         self.message = "Press 'b' with an EMPTY board"
         self.edit_buffer: Optional[str] = None
         #: one entry per accepted dart this turn; position is None for typed scores
         self.marks: list[tuple[Optional[tuple[float, float]], Score]] = []
+
+    def _persist_game(self) -> None:
+        save_game_state(self.game_state_file, self.game)
 
     # ---------- scoring ----------
     def _accept(self, s: Score) -> bool:
@@ -148,6 +158,7 @@ class Controller:
             self.message = f"Ignored {s.label}: {r.message}"
             return False
         self.message = f"{s.label} ({s.points})  {r.message}"
+        self._persist_game()
         return True
 
     def on_detection(self, d: Detection) -> Optional[Score]:
@@ -174,6 +185,7 @@ class Controller:
                 self.game.next_turn()
                 self.marks.clear()
                 self.message = f"{self.game.player.name} to throw"
+                self._persist_game()
         s = score_point(*flat)
         if not self._accept(s):
             return None
@@ -194,6 +206,7 @@ class Controller:
             self.det2.last_detection = None
         self.logger.log(self.game.player.name, None, (x, y), s, "click_override")
         self.message = f"Corrected to {s.label}"
+        self._persist_game()
 
     def undo(self, frame: np.ndarray, frame2: Optional[np.ndarray] = None) -> bool:
         if not self.game.turn_darts:
@@ -207,6 +220,7 @@ class Controller:
             self.det2.undo_dart(frame2)
         self.logger.log(self.game.player.name, None, None, gone, "undo")
         self.message = "Undid last dart"
+        self._persist_game()
         return True
 
     # ---------- keys ----------
@@ -230,6 +244,7 @@ class Controller:
                 self.det2.next_turn(frame2)
             self.marks.clear()
             self.message = f"{self.game.player.name} to throw"
+            self._persist_game()
         elif k == ord("u"):
             self.undo(frame, frame2)
         elif k == ord("e"):
@@ -277,6 +292,7 @@ class Controller:
                 if ok:
                     self.logger.log(self.game.player.name, None, None, s, "key_override")
                     self.message = f"Set to {s.label}"
+                    self._persist_game()
             self.edit_buffer = None
         elif k == 27:
             self.edit_buffer = None
