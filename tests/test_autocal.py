@@ -126,7 +126,7 @@ def test_detect_board_none_when_sanity_fails(synth_frame, monkeypatch):
 
 
 def test_auto_fit_unchanged_when_detect_returns_none(synth_frame, monkeypatch):
-    monkeypatch.setattr(autocal, "detect_board", lambda frame, bull=None: None)
+    monkeypatch.setattr(autocal, "detect_board", lambda frame, bull=None, twenty=None: None)
     cal = Calibrator()
     assert cal.auto_fit(synth_frame) is None
     assert cal.H is None
@@ -167,3 +167,67 @@ def test_replay_min_confidence_cli(tmp_path, synth_frame, monkeypatch):
         == 0
     )
     assert calls == [0.82]
+
+
+def _mapped_twenty_error(frame, H, rot) -> float:
+    _, h2c = ground_truth()
+    twenty = board.polar_to_canvas(board.DOUBLE_OUTER_PX, 0.0)
+    cam = cv2.perspectiveTransform(np.array([[twenty]], np.float32), h2c)[0, 0]
+    rotated_twenty = cv2.transform(np.array([[cam]], np.float32), rot)[0, 0]
+    mapped = cv2.perspectiveTransform(np.array([[rotated_twenty]], np.float32), H)[0, 0]
+    return float(np.hypot(mapped[0] - twenty[0], mapped[1] - twenty[1]))
+
+
+def test_rotated_board_without_hint_mislabels_twenty():
+    frame = _board_with_colored_doubles()
+    h, w = frame.shape[:2]
+    rot = cv2.getRotationMatrix2D((w / 2, h / 2), 90, 1.0)
+    rotated = cv2.warpAffine(frame, rot, (w, h), borderValue=(70, 70, 70))
+    res = autocal.detect_board(rotated)
+    assert res is not None
+    assert _mapped_twenty_error(rotated, res.H, rot) > 80
+
+
+def test_twenty_hint_labels_a_board_rotated_ninety_degrees():
+    frame = _board_with_colored_doubles()
+    h, w = frame.shape[:2]
+    rot = cv2.getRotationMatrix2D((w / 2, h / 2), 90, 1.0)
+    rotated = cv2.warpAffine(frame, rot, (w, h), borderValue=(70, 70, 70))
+    _, h2c = ground_truth()
+    bull = cv2.perspectiveTransform(np.array([[board.CENTER]], np.float32), h2c)[0, 0]
+    twenty = board.polar_to_canvas(board.DOUBLE_OUTER_PX, 0.0)
+    twenty_cam = cv2.perspectiveTransform(np.array([[twenty]], np.float32), h2c)[0, 0]
+    bull_r = cv2.transform(np.array([[bull]], np.float32), rot)[0, 0]
+    twenty_r = cv2.transform(np.array([[twenty_cam]], np.float32), rot)[0, 0]
+    res = autocal.detect_board(
+        rotated,
+        bull=(float(bull_r[0]), float(bull_r[1])),
+        twenty=(float(twenty_r[0]), float(twenty_r[1])),
+    )
+    assert res is not None
+    assert res.confidence >= AUTO_MIN_CONFIDENCE
+    assert _mapped_twenty_error(rotated, res.H, rot) < 25
+    assert autocal._twenty_hint_ok(res.H, (float(twenty_r[0]), float(twenty_r[1])))
+
+
+def test_auto_fit_forwards_twenty_hint(synth_frame, monkeypatch):
+    seen = {}
+
+    def capture(frame, bull=None, twenty=None):
+        seen["bull"] = bull
+        seen["twenty"] = twenty
+        return None
+
+    monkeypatch.setattr(autocal, "detect_board", capture)
+    cal = Calibrator()
+    assert cal.auto_fit(synth_frame, bull=(10.0, 20.0), twenty=(30.0, 40.0)) is None
+    assert seen == {"bull": (10.0, 20.0), "twenty": (30.0, 40.0)}
+
+
+def test_twenty_hint_ok_rejects_wrong_sector():
+    H = np.eye(3, dtype=np.float64)
+    twenty = board.polar_to_canvas(board.DOUBLE_OUTER_PX, 0.0)
+    six = board.polar_to_canvas(board.DOUBLE_OUTER_PX, 90.0)
+    assert autocal._twenty_hint_ok(H, twenty)
+    assert not autocal._twenty_hint_ok(H, six)
+    assert not autocal._twenty_hint_ok(H, board.CENTER)

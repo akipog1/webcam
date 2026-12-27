@@ -310,10 +310,16 @@ def main(argv: list[str] | None = None) -> int:
         "--show", action="store_true", help="also display the dashboard while processing"
     )
     for f in fields(DetectorConfig):
+        choices = None
+        if f.name == "tip_method":
+            choices = ("fitline", "lowest", "centroid")
+        elif f.name == "camera_side":
+            choices = ("bottom", "top", "left", "right")
         ap.add_argument(
             f"--{f.name.replace('_', '-')}",
             type=parse_bool if f.type in ("bool", bool) else type(f.default),
             default=f.default,
+            choices=choices,
         )
     a = ap.parse_args(argv)
     cfg = DetectorConfig(**{f.name: getattr(a, f.name) for f in fields(DetectorConfig)})

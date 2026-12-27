@@ -121,6 +121,28 @@ def test_undo_after_third_dart_rearms_detector(world):
     assert len(run(det, frame)) == 1
 
 
+def test_calibration_save_is_atomic_and_roundtrips(world, tmp_path):
+    _, h_canvas2cam = world
+    cal, _ = calibrated(h_canvas2cam)
+    cal.path = tmp_path / "cal.json"
+    cal.frame_size = (W, H)
+    cal.save()
+    assert cal.path.exists()
+    assert not (tmp_path / "cal.json.tmp").exists()
+    loaded = Calibrator(str(cal.path))
+    assert loaded.load((W, H))
+    assert np.allclose(loaded.H, cal.H)
+
+
+def test_draw_overlay_includes_sector_labels(world):
+    _, h_canvas2cam = world
+    cal, _ = calibrated(h_canvas2cam)
+    frame = render_board(h_canvas2cam)
+    before = frame.copy()
+    cal.draw_overlay(frame)
+    assert not np.array_equal(before, frame)
+
+
 def test_calibration_file_roundtrip_and_size_check(world, tmp_path):
     _, h_canvas2cam = world
     cal, _ = calibrated(h_canvas2cam)

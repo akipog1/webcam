@@ -19,6 +19,20 @@ AUTO_MIN_CONFIDENCE = 0.65  # below this an automatic fit is not offered
 AUTO_SETTLE_FRAMES = 20  # let the camera's exposure settle before the first automatic attempt
 
 
+def _write_atomic(path: Path, text: str) -> None:
+    """Write ``text`` to ``path`` via a sibling temp file so a crash cannot truncate it."""
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        tmp.write_text(text)
+        tmp.replace(path)
+    except OSError:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
 class Calibrator:
     """Maps raw camera pixels to the flat board canvas.
 
@@ -123,7 +137,7 @@ class Calibrator:
         data = {"H": self.H.tolist(), "canvas": board.CANVAS_SIZE}
         if self.frame_size is not None:
             data["frame"] = list(self.frame_size)
-        self.path.write_text(json.dumps(data, indent=2))
+        _write_atomic(self.path, json.dumps(data, indent=2))
         log.info("calibration saved to %s", self.path)
 
     def load(self, frame_size: Optional[tuple[int, int]] = None) -> bool:
@@ -158,15 +172,17 @@ class Calibrator:
             elif not isinstance(saved, (list, tuple)) or len(saved) != 2:
                 log.warning("calibration frame size is malformed; recalibrate")
                 return False
-            elif frame_size is not None and tuple(saved) != tuple(frame_size):
+            else:
+                saved = (int(saved[0]), int(saved[1]))
+            if saved is not None and frame_size is not None and saved != tuple(frame_size):
                 log.warning(
                     "calibration was made at %s but camera is %s; recalibrate",
-                    tuple(saved),
+                    saved,
                     tuple(frame_size),
                 )
                 return False
             self.set_matrix(np.array(data["H"], np.float64))
-            self.frame_size = tuple(saved) if saved is not None else frame_size
+            self.frame_size = tuple(int(v) for v in saved) if saved is not None else frame_size
             log.info("calibration loaded from %s", self.path)
             return True
         except (ValueError, KeyError, TypeError, AttributeError, np.linalg.LinAlgError) as e:
@@ -194,6 +210,18 @@ class Calibrator:
             )
             p = self.to_camera(line).astype(np.int32)
             cv2.line(frame, tuple(p[0]), tuple(p[1]), color, 1, cv2.LINE_AA)
+            lx, ly = board.polar_to_canvas(board.DOUBLE_OUTER_PX + 28, i * 18.0)
+            label = self.to_camera(np.array([[lx, ly]], np.float32))[0]
+            cv2.putText(
+                frame,
+                str(board.SECTORS[i]),
+                (int(label[0]) - 8, int(label[1]) + 6),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.45,
+                color,
+                1,
+                cv2.LINE_AA,
+            )
 
     # ---------- automatic ----------
     def auto_fit(
@@ -201,11 +229,14 @@ class Calibrator:
         frame: np.ndarray,
         bull: Optional[tuple[float, float]] = None,
         min_confidence: float = AUTO_MIN_CONFIDENCE,
+        *,
+        twenty: Optional[tuple[float, float]] = None,
     ) -> Optional[float]:
         """Detect the board in ``frame`` and set the homography. Returns the detection
         confidence (0..1) if it reached ``min_confidence`` and passed post-fit sanity
-        checks (bull, outer-double quad, wire anchors), otherwise None (state unchanged)."""
-        res = autocal.detect_board(frame, bull=bull)
+        checks (bull, outer-double quad, wire anchors), otherwise None (state unchanged).
+        ``twenty`` is an optional click on the physical D20 outer wire."""
+        res = autocal.detect_board(frame, bull=bull, twenty=twenty)
         if res is None or res.confidence < min_confidence:
             log.info(
                 "auto-calibration found no confident fit (%s)",
@@ -235,8 +266,9 @@ class Calibrator:
         """Collect clicks on live video. Keys: Enter=accept, r=reset, u=undo, a=auto-detect, q=quit.
 
         With ``auto`` the board is detected automatically after a moment and the 5 points are
-        pre-filled; check the overlay and press Enter. If auto fails, click the bull and press
-        ``a`` to let the detector do the rest, or click all points by hand.
+        pre-filled; check the overlay numbers and press Enter. If auto fails or labels the
+        wrong sector as 20, click the bull, then the physical D20 outer wire, then press
+        ``a``. Otherwise click all points by hand.
         """
         names = list(self.targets)
         clicks: list[tuple[float, float]] = []
@@ -285,19 +317,24 @@ class Calibrator:
                 cv2.imshow(win, wait)
                 cv2.waitKey(1)
                 bull = clicks[0] if (want_auto and clicks) else None
+                twenty = clicks[1] if (want_auto and len(clicks) > 1) else None
                 conf = self.auto_fit(
-                    frame, bull=bull, min_confidence=0.5 if bull else AUTO_MIN_CONFIDENCE
+                    frame,
+                    bull=bull,
+                    twenty=twenty,
+                    min_confidence=0.5 if bull else AUTO_MIN_CONFIDENCE,
                 )
                 if conf is not None:
                     clicks[:] = self.target_pixels()
                     note = (
-                        f"Auto-detected (confidence {conf:.2f}) - check the rings, Enter to accept"
+                        f"Auto-detected (confidence {conf:.2f}) - check the numbers, Enter to accept; "
+                        "wrong 20? r, click bull + D20 wire, press a"
                     )
                 else:
                     note = (
-                        "Auto failed - click the bull then press a, or click the 5 points"
+                        "Auto failed - click bull, then D20 wire, then a; or click all 5 points"
                         if not bull
-                        else "Still no fit - click all 5 points by hand"
+                        else "Still no fit - click the D20 wire then a, or click all 5 points"
                     )
                 auto_pending = want_auto = False
             disp = frame.copy()
@@ -325,7 +362,7 @@ class Calibrator:
             cv2.putText(
                 disp, note or msg, (20, 35), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2
             )
-            footer = "Enter=accept (>=4 pts)  a=auto  u=undo  r=reset  q=quit"
+            footer = "Enter=accept (>=4 pts)  a=auto  u=undo  r=reset  q=quit  (a: bull + D20)"
             if err is not None:
                 footer = f"err {err:.1f}px  " + footer
             cv2.putText(
