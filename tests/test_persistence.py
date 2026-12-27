@@ -96,6 +96,15 @@ def test_controller_persists_on_score_undo_and_next_turn(ctl, tmp_path):
     assert load_game_state(str(path)).player.name == "B"
 
 
+def test_x01_rejects_out_of_range_current_player(tmp_path):
+    path = tmp_path / "bad.json"
+    g = GameState.new(["A", "B"], 501)
+    data = game_state_to_dict(g)
+    data["current"] = 4
+    path.write_text(json.dumps(data))
+    assert load_game_state(str(path)) is None
+
+
 def test_x01_file_without_mode_still_loads(tmp_path):
     path = tmp_path / "legacy.json"
     g = GameState.new(["A"], 501)

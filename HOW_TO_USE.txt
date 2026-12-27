@@ -33,7 +33,8 @@ from the sample calibrations under dart_test_clip/ and darts_testvideo_9_1/.
    Video replay cannot change exposure.
 
 Auto-calibration treats the sector nearest the top of the image as 20, so the
-board should hang within about 18 degrees of upright. If the board is rotated
-further, click the physical 20, 6, 3, and 11 during manual calibration.
+board should hang within about 18 degrees of upright. If the overlay numbers
+are rotated, press r, click the bull, click the physical D20 outer wire, then
+press a. You can also finish calibration with the five manual clicks.
 Two darts that settle as separate shapes are scored one after the other.
 Darts that touch and form one blob need a manual score.

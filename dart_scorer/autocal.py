@@ -12,8 +12,9 @@ Method (no learned models, only OpenCV/numpy):
      including 20) reject the opposite 18-degree phase. Sector 20 is then the
      peak whose 20 lies closest to image-up, so a board may hang a little off
      vertical. Wedge brightness and ring colour both repeat every 36 degrees,
-     so a board whose 20 is far from the top of the image still needs the
-     manual clicks, with the first outer click on the physical 20.
+     so a board whose 20 is far from the top of the image needs either a
+     ``twenty`` click on the physical D20 outer wire or the full manual
+     calibration.
   3. Refinement: the ideal wire layout (20 spokes + 6 rings) is fitted to the
      image's edges by chamfer matching, moving the four outer-wire anchor
      points (a full 8-parameter homography) with a coarse-to-fine pattern search.
@@ -389,16 +390,39 @@ ANGLES = tuple(range(0, 180, 20))  # ellipse orientation
 N_REFINE = 5
 POLISH_STEPS = (1.5, 0.8, 0.4, 0.2)  # percent of the board radius, at full resolution
 POLISH_DRIFT = 0.06
+# Half a sector is 9 degrees; allow a little click slop past the wire.
+TWENTY_HINT_MAX_DEV_DEG = 12.0
+
+
+def _twenty_hint_ok(
+    H_cam: np.ndarray, twenty_img: tuple[float, float], max_dev_deg: float = TWENTY_HINT_MAX_DEV_DEG
+) -> bool:
+    """True when ``twenty_img`` maps into the 20 sector under ``H_cam``."""
+    p = cv2.perspectiveTransform(np.array([[twenty_img]], np.float32), H_cam)[0, 0]
+    dx = float(p[0]) - board.CENTER[0]
+    dy = float(p[1]) - board.CENTER[1]
+    if math.hypot(dx, dy) < board.OUTER_BULL_PX:
+        return False
+    ang = math.degrees(math.atan2(dx, -dy)) % 360.0
+    return min(ang, 360.0 - ang) <= max_dev_deg
 
 
 def _choose_phi(
-    gray: np.ndarray, color: Optional[np.ndarray], center, semi: float, ratio: float, ang: float
+    gray: np.ndarray,
+    color: Optional[np.ndarray],
+    center,
+    semi: float,
+    ratio: float,
+    ang: float,
+    twenty: Optional[tuple[float, float]] = None,
 ) -> float:
     """Pick the board rotation.
 
     Alternation peaks every 36 degrees. Colour separates the two 18-degree
     phases when the rings are distinctly red and green. Among the remaining
     peaks, sector 20 is the one nearest image-up, matching manual calibration.
+    ``twenty`` (working-image px on the physical D20 outer wire) overrides
+    the image-up rule so a rotated board can still be labelled correctly.
     """
     scored = []
     for p in range(0, 360, ORIENT_STEP_DEG):
@@ -406,6 +430,13 @@ def _choose_phi(
         scored.append((float(p), _alternation_score(gray, H), H))
     best_alt = max(s[1] for s in scored)
     peaks = [s for s in scored if s[1] >= best_alt - 0.05] or scored
+    if twenty is not None:
+        target = np.asarray(twenty, np.float32).reshape(1, 1, 2)
+        d20 = np.asarray([[board.polar_to_canvas(board.DOUBLE_OUTER_PX, 0.0)]], np.float32)
+        return min(
+            peaks,
+            key=lambda s: float(np.linalg.norm(cv2.perspectiveTransform(d20, s[2]) - target)),
+        )[0]
     near = [s for s in peaks if abs(_up_deviation_deg(s[2])) <= MAX_UP_DEVIATION_DEG]
     pool = near or peaks
     if color is not None:
@@ -423,7 +454,11 @@ def _choose_phi(
 
 
 def _fit_around(
-    ch: _Chamfer, gray: np.ndarray, center, color: Optional[np.ndarray] = None
+    ch: _Chamfer,
+    gray: np.ndarray,
+    center,
+    color: Optional[np.ndarray] = None,
+    twenty: Optional[tuple[float, float]] = None,
 ) -> Optional[tuple[float, np.ndarray]]:
     w = gray.shape[1]
     hyps = []
@@ -431,7 +466,7 @@ def _fit_around(
         for ratio in RATIOS:
             for fr in SEMI_FRACS:
                 semi = fr * w
-                phi = _choose_phi(gray, color, center, semi, ratio, ang)
+                phi = _choose_phi(gray, color, center, semi, ratio, ang, twenty)
                 H0 = _init_H(center, semi, ratio, ang, phi)
                 hyps.append((ch.cost(H0, 8.0), H0))
     hyps.sort(key=lambda t: t[0])
@@ -447,9 +482,15 @@ def _fit_around(
 
 
 def detect_board(
-    frame: np.ndarray, bull: Optional[tuple[float, float]] = None
+    frame: np.ndarray,
+    bull: Optional[tuple[float, float]] = None,
+    twenty: Optional[tuple[float, float]] = None,
 ) -> Optional[AutoResult]:
-    """Find the board in a BGR frame. ``bull`` (x, y in frame px) skips the bull search.
+    """Find the board in a BGR frame.
+
+    ``bull`` (x, y in frame px) skips the bull search. ``twenty`` is an optional
+    image point on the physical D20 outer wire and disambiguates sector labels
+    when the board is rotated away from image-up.
 
     Returns None if nothing board-like is found or post-fit sanity checks fail.
     """
@@ -469,9 +510,10 @@ def detect_board(
         centers = bull_candidates(gray)
         center_meta = [(c[0] / f, c[1] / f) if f < 1.0 else c for c in centers]
 
+    hint = (twenty[0] * f, twenty[1] * f) if twenty is not None else None
     hyps: list[tuple[float, np.ndarray, tuple[float, float]]] = []
     for c, c_orig in zip(centers, center_meta):
-        r = _fit_around(ch, gray, c, color)
+        r = _fit_around(ch, gray, c, color, hint)
         if r is not None:
             hyps.append((r[0], r[1], c_orig))
     hyps.sort(key=lambda t: t[0], reverse=True)
@@ -489,6 +531,8 @@ def detect_board(
         H_cam = np.linalg.inv(H_full)  # original px -> canvas
         mean_px = mean_d / f
         reason = sanity_check(frame, H_cam, bull_img=c_orig, mean_edge_px=mean_px)
+        if reason is None and twenty is not None and not _twenty_hint_ok(H_cam, twenty):
+            reason = "D20 hint does not land in sector 20"
         if reason is None:
             return AutoResult(H=H_cam, confidence=conf, mean_edge_px=mean_px)
     return None

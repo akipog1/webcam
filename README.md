@@ -77,8 +77,12 @@ Runs automatically on first start (or `--recalibrate`, or key `c`). Click in ord
 Click the point where the **outer double wire crosses the middle of that number's segment**.
 On a normally hung board the 20 is at the top, the 6 at the right, the 3 at the bottom, and the 11 at the left.
 If the board is rotated, click those same physical segments wherever they sit.
-After 4 points the ideal board is drawn over the live video; check that the rings sit on the wires,
-then press **Enter**. With 5 points RANSAC ignores one bad click. `u` undo, `r` reset, `q` quit.
+After 4 points the ideal board is drawn over the live video; check that the rings sit on the wires
+and that the sector numbers match the physical board, then press **Enter**. With 5 points RANSAC
+ignores one bad click. `u` undo, `r` reset, `q` quit.
+
+Auto-detect labels the sector nearest the top of the image as 20. If the overlay numbers are
+rotated, press `r`, click the bull, click the physical D20 outer wire, then press `a`.
 The result is saved to `calibration.json` in your working directory and reused next time (not the
 repo's sample under `dart_test_clip/`).
 
@@ -271,7 +275,7 @@ is the clean three-dart clip with a saved calibration and `expected.txt`.
 - Single camera: tip depth is ambiguous, so darts close to a wire can land on the wrong side. A second camera with triangulation fixes this; see [Two cameras](#two-cameras-added-in-v23).
 - Darts that land apart in the same settle window are scored one after another. Darts that touch and merge into one blob, including a robin-hood, still need a manual score.
 - Tip position is estimated from the dart contour. A trained tip model is not included.
-- Auto-calibration searches the full rotation and uses red/green double rings to tell the two 18° wedge phases apart. Sector 20 is still the sector nearest the top of the image, so the board should hang within about 18° of upright. For a larger rotation, calibrate by clicking the physical 20, 6, 3, and 11.
+- Auto-calibration searches the full rotation and uses red/green double rings to tell the two 18° wedge phases apart. With no extra click, sector 20 is the sector nearest the top of the image, so the board should hang within about 18° of upright. For a larger rotation, click the bull and the physical D20 outer wire and press `a`, or complete the five manual clicks.
 - `--lock-exposure`, `--exposure`, and `--gain` are requests. A camera that ignores them can still change brightness, and a recording cannot be re-exposed after the fact.
 
 

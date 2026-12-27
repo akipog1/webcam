@@ -129,11 +129,16 @@ def _x01_from_dict(data: dict[str, Any]) -> GameState:
         )
         for p in data["players"]
     ]
+    if not players:
+        raise ValueError("x01 game state needs at least one player")
+    current = int(data["current"])
+    if current < 0 or current >= len(players):
+        raise ValueError(f"x01 current player {current} is out of range")
     g = GameState(
         start=int(data["start"]),
         double_out=bool(data["double_out"]),
         players=players,
-        current=int(data["current"]),
+        current=current,
         turn_darts=[_score_from_dict(s) for s in data["turn_darts"]],
         turn_start_remaining=int(data["turn_start_remaining"]),
         busted=bool(data["busted"]),
@@ -179,10 +184,16 @@ def save_game_state(path: str, game: SavedGame) -> None:
     if not path:
         return
     p = Path(path)
+    tmp = p.with_name(p.name + ".tmp")
     try:
-        p.write_text(json.dumps(game_state_to_dict(game), indent=2))
+        tmp.write_text(json.dumps(game_state_to_dict(game), indent=2))
+        tmp.replace(p)
         log.debug("game state saved to %s", p)
     except OSError as e:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
         log.warning("cannot save game state %s: %s", p, e)
 
 
